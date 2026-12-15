@@ -998,10 +998,11 @@
       var cab = '';
       if (it.seccion && it.seccion !== seccion) { seccion = it.seccion; cab = '<div class="pl-seccion">' + esc(it.seccion) + '</div>'; }
       var t = tipoItem(it.itemTipoId);
-      return cab + '<label class="pl-item' + (it.paraRevisar ? ' revisar' : '') + '"><input type="checkbox" data-it="' + i + '"' + (it.paraRevisar ? '' : ' checked') + '>' +
+      return cab + '<label class="pl-item' + (it.paraRevisar ? ' revisar' : '') + '"><input type="checkbox" data-it="' + i + '"' + (it.enPlanilla !== false || !it.paraRevisar ? ' checked' : '') + '>' +
         '<span><b>' + (it.numero ? esc(it.numero) + ' · ' : '') + esc(it.descripcion) + '</b>' +
         '<small>' + (it.cantidad != null ? fmt(it.cantidad) + ' ' : 'Sin cantidad ') + esc(it.unidad || it.unidadPliego || '') + ' · ' + esc(t ? t.nombre : 'Otro ítem') + pag(it.pagina) + '</small>' +
-        (it.paraRevisar && it.motivo ? '<small class="motivo">' + ICONO.alerta + esc(it.motivo) + '</small>' : '') + '</span></label>';
+        (it.paraRevisar && it.motivo ? '<small class="motivo">' + ICONO.alerta + esc(it.motivo) + '</small>' : '') +
+        (it.enPlanilla === false ? '<small class="motivo">' + ICONO.info + 'No está en la planilla del pliego: lo propone Claude.</small>' : '') + '</span></label>';
     }).join('');
     var bloques = S.ini.listas.BLOQUES_ALCANCE;
     var cond = bloques.map(function (b) {
@@ -1015,7 +1016,7 @@
     var revisar = r.paraRevisar.map(function (x) { return aviso('ambar', esc(x.texto) + pag(x.pagina)); }).join('');
     $('#vista').innerHTML = '<section class="pagina">' +
       '<div class="tarjeta"><h3>' + esc(pl.nombre) + '</h3>' + (pl.driveUrl ? '<a class="btn texto" href="' + esc(pl.driveUrl) + '" target="_blank" rel="noopener">' + ICONO.pdf + ' Abrir el PDF</a>' : '') +
-      '<p class="nota">Claude propone; vos decidís. Tildá lo que pasa al presupuesto. Lo que está en <span class="txt-ambar">naranja</span> conviene mirarlo en el pliego.</p></div>' +
+      '<p class="nota">Claude propone; vos decidís. Los ítems de la planilla del pliego vienen tildados (en una licitación se cotizan todos). Lo que está en <span class="txt-ambar">naranja</span> conviene mirarlo en el pliego.</p></div>' +
       (revisar ? '<div class="tarjeta"><h3>Para revisar antes de cotizar</h3>' + revisar + '</div>' : '') +
       '<div class="tarjeta"><h3>Datos de la obra</h3>' + (datos.length ? '<dl class="meta">' + datos.map(function (m) { return '<dt>' + esc(m[0]) + '</dt><dd>' + esc(m[1]) + '</dd>'; }).join('') + '</dl>' : '<p class="nota">El pliego no trae datos generales claros.</p>') +
       (g.presupuestoOficial ? aviso('info', 'Presupuesto oficial: <b>' + plata(g.presupuestoOficial, g.monedaOficial) + '</b> (' + esc({ 'IVA incluido': 'con IVA', 'Sin IVA': 'sin IVA' }[g.oficialConIva] || 'el pliego no dice si es con IVA') + '). No se copia: sirve para comparar en la revisión.') : '') + '</div>' +
