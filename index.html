@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<script src="https://app.ingecosa.com.ar/guard.js" data-modulo="PRESUPUESTADOR"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e3a8a">
+<title>Presupuestador INGECO</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://app.ingecosa.com.ar/ingeco.css">
+<script src="https://app.ingecosa.com.ar/ingeco.js" defer></script>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra">
+  <button class="ig-volver" data-ig-volver aria-label="Volver a la App INGECO"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+  <img src="logo-ingeco.png" alt="INGECO" class="logo">
+  <div class="barra-titulo" id="barraTitulo">Presupuestador</div>
+  <button class="barra-btn" id="btnAdmin" hidden aria-label="Usuarios y parámetros"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+
+<main id="vista" aria-live="polite">
+  <div class="cargando"><div class="spinner"></div><p>Abriendo el Presupuestador…</p></div>
+</main>
+
+<nav class="nav" id="nav" hidden>
+  <button data-tab="presupuestos" class="activo"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Presupuestos</span></button>
+  <button data-tab="nuevo" id="tabNuevo"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Nuevo</span></button>
+  <button data-tab="precios" id="tabPrecios"><svg class="i" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg><span>Precios</span></button>
+  <button data-tab="ayuda"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span>Ayuda</span></button>
+</nav>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<template id="tplAyuda">
+  <section class="pagina ayuda">
+    <h2>Cómo se usa</h2>
+    <details open><summary>Armar un presupuesto nuevo</summary>
+      <ol>
+        <li>Tocá <b>Nuevo</b> abajo.</li>
+        <li><b>Datos generales:</b> obra, comitente (elegilo de la lista; si no está, “Agregar comitente”), rubro, tipo y marco.</li>
+        <li><b>Condiciones:</b> elegí si los precios van <b>con IVA incluido</b> o <b>sin IVA</b> (es obligatorio), la moneda, el dólar y la validez.</li>
+        <li><b>Ítems:</b> agregá secciones y renglones. El tipo de ítem fija la unidad. Al lado del precio ves a cuánto se cotizó ese ítem la última vez.</li>
+        <li><b>Revisión:</b> mirá la tabla, los totales y los avisos. Guardá el borrador o emitilo.</li>
+      </ol>
+      <p>Lo que vas cargando queda guardado en el celular aunque se corte la señal, hasta que lo guardes.</p>
+    </details>
+    <details><summary>Duplicar uno viejo</summary>
+      <p>Abrí el presupuesto y tocá <b>Duplicar como nuevo</b>: se copia con todos sus ítems para otra obra. Cambiá lo que haga falta y guardá.</p>
+      <p>Si ya está emitido y hay que corregirlo, tocá <b>Hacer revisión</b>: sale el mismo número con <b>-R1</b> (después -R2…) y el original queda como estaba.</p>
+    </details>
+    <details><summary>Costo, k y precio de venta</summary>
+      <p>En cada ítem podés anotar el <b>costo directo</b>. El botón <b>costo × k</b> lleva el precio de venta a costo por el coeficiente k del presupuesto.</p>
+      <p>El costo y el k los ven solo el autor y los administradores. <b>Nunca</b> salen en el PDF ni los ve un usuario de consulta.</p>
+    </details>
+    <details><summary>Qué significa cada estado</summary>
+      <ul class="estados-ayuda">
+        <li><span class="estado e-borrador">Borrador</span> se está armando; se puede cambiar todo.</li>
+        <li><span class="estado e-emitido">Emitido</span> se entregó; ya no se edita (se hace una revisión).</li>
+        <li><span class="estado e-adjudicado">Adjudicado</span> el comitente lo aceptó.</li>
+        <li><span class="estado e-ejecucion">En ejecución</span> la obra está en marcha.</li>
+        <li><span class="estado e-rechazado">Rechazado</span> no se adjudicó.</li>
+        <li><span class="estado e-vencido">Vencido</span> emitido y pasó su validez sin respuesta.</li>
+      </ul>
+    </details>
+    <details><summary>Avisos de la revisión</summary>
+      <p><b>En naranja</b> lo que no deja emitir: falta la cantidad, el precio, el comitente o el dólar.</p>
+      <p><b>En amarillo</b> lo que conviene mirar pero no frena: un precio que se aparta más de 30 % del último cotizado, o un precio de referencia de más de 60 días.</p>
+    </details>
+    <details><summary>Precios de referencia</summary>
+      <p>En <b>Precios</b> están el gasoil, el asfalto, los jornales, los alquileres y los fletes con su fecha y su fuente. Lo amarillo tiene más de 60 días: conviene actualizarlo antes de costear.</p>
+      <p>Solo los administradores cargan valores nuevos. Un valor nuevo nunca borra el anterior: queda el historial.</p>
+    </details>
+    <p class="nota">¿Algo no anda? Avisale a Marcos.</p>
+  </section>
+</template>
+
+<script src="app.js"></script>
+</body>
+</html>
