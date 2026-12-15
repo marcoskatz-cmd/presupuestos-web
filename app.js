@@ -8,6 +8,8 @@
   // ======================= conexión =======================
   var LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   var API = LOCAL ? '/api/presupuestador' : 'https://ingeco-plataforma.vercel.app/api/presupuestador';
+  // Leer un pliego con Claude tarda hasta 4–5 minutos: va a la función lenta de la plataforma (300 s).
+  var API_LENTO = LOCAL ? '/api/presupuestador' : 'https://ingeco-plataforma.vercel.app/api/presupuestador-lento';
   var CLAVE_BORRADOR = 'presupuestador_en_curso';
 
   function sesion() {
@@ -19,10 +21,10 @@
     return window.INGECO_SESION || '';
   }
 
-  function api(accion, payload) {
+  function api(accion, payload, lento) {
     var ctrl = new AbortController();
-    var corte = setTimeout(function () { ctrl.abort(); }, 30000);
-    return fetch(API, {
+    var corte = setTimeout(function () { ctrl.abort(); }, lento ? 300000 : 30000);
+    return fetch(lento ? API_LENTO : API, {
       method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal,
       body: JSON.stringify({ accion: accion, ingeco_sesion: sesion(), payload: payload || {} })
     }).then(function (r) { return r.json(); }, function () {
@@ -119,7 +121,8 @@
     window.scrollTo(0, 0);
     if (h[0] === 'ver' && h[1]) { marcarTab('presupuestos'); return pantallaVer(decodeURIComponent(h[1])); }
     if (h[0] === 'editar' && h[1] && puedeCargar()) { marcarTab('nuevo'); return abrirEditor(decodeURIComponent(h[1])); }
-    if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('nuevo'); return pantallaNuevo(); }
+    if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('nuevo'); return pantallaNuevo(h[1]); }
+    if (h[0] === 'pliego' && puedeCargar()) { marcarTab('nuevo'); return h[1] ? pantallaPliego(decodeURIComponent(h[1])) : pantallaSubirPliego(); }
     if (h[0] === 'precios' && puedeCargar()) { marcarTab('precios'); return pantallaPrecios(h[1] || 'referencias'); }
     if (h[0] === 'ayuda') { marcarTab('ayuda'); titulo('Ayuda'); $('#vista').innerHTML = ''; $('#vista').appendChild($('#tplAyuda').content.cloneNode(true)); return; }
     if (h[0] === 'admin' && rol() === 'ADMIN') { marcarTab(''); return pantallaAdmin(); }
@@ -390,9 +393,11 @@
   function borrarLocal() { try { localStorage.removeItem(CLAVE_BORRADOR); } catch (e) { } }
   function tocar() { ED.sucio = true; guardarLocal(); }
 
-  function pantallaNuevo() {
+  function pantallaNuevo(modo) {
     titulo('Nuevo presupuesto');
     var previo = leerLocal();
+    if (modo === 'seguir' && previo && previo.ed) { ED = previo.ed; return dibujarEditor(); }   // recién armado desde un pliego
+    if (modo !== 'blanco' && !(previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length))) return pantallaComoEmpezar();
     if (previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length)) {
       $('#vista').innerHTML = '<section class="pagina"><div class="tarjeta"><h3>Tenés uno a medio armar</h3><p><b>' + esc(previo.ed.p.obra || 'Sin nombre') + '</b>' +
         (previo.ed.id ? ' (' + esc(previo.ed.id) + ')' : '') + ' — ' + previo.ed.items.length + ' renglones, sin guardar en el sistema.</p>' +
@@ -402,6 +407,24 @@
       return;
     }
     ED = editorNuevo(); dibujarEditor();
+  }
+
+  /** Primera pantalla de "Nuevo": desde el pliego de la obra o en blanco (+ los pliegos ya leídos que todavía no se usaron). */
+  function pantallaComoEmpezar() {
+    $('#vista').innerHTML = '<section class="pagina"><h2>¿Cómo empezás?</h2>' +
+      '<button class="opcion-grande" id="desdePliego">' + ICONO.pdf + '<span><b>Desde el pliego de la obra</b><small>Subís el PDF y Claude te arma los ítems, las cantidades y las condiciones. Los precios los ponés vos.</small></span></button>' +
+      '<button class="opcion-grande" id="enBlanco">' + ICONO.hoja + '<span><b>En blanco</b><small>Cargás vos los ítems uno por uno.</small></span></button>' +
+      '<div id="pliegosPrevios"></div></section>';
+    $('#desdePliego').onclick = function () { ir('#/pliego'); };
+    $('#enBlanco').onclick = function () { ir('#/nuevo/blanco'); };
+    api('pliegos').then(function (l) {
+      l = l.filter(function (x) { return !x.presupuestoId; }).slice(0, 8);
+      var caja = $('#pliegosPrevios'); if (!caja || !l.length) return;
+      caja.innerHTML = '<h3 class="subtitulo">Pliegos que subiste y todavía no usaste</h3>' + l.map(function (x) {
+        return '<button class="card-pliego" data-pl="' + esc(x.id) + '"><span class="nombre">' + esc(x.nombre) + '</span>' + chipPliego(x.estado) + '<span class="fecha">' + esc(fecha(x.fecha)) + '</span></button>';
+      }).join('');
+      $$('[data-pl]', caja).forEach(function (b) { b.onclick = function () { ir('#/pliego/' + encodeURIComponent(b.dataset.pl)); }; });
+    }).catch(function () { });
   }
 
   function abrirEditor(id) {
@@ -507,8 +530,10 @@
       $('#cambiarCom').onclick = function () { ED.p.comitenteId = ''; ED.p.comitente = ''; tocar(); selectorComitente(caja); setTimeout(function () { $('#buscaCom').focus(); }, 0); };
       return;
     }
-    caja.innerHTML = '<div class="selector-com"><input id="buscaCom" placeholder="Escribí para buscar…" autocomplete="off"><div class="lista" hidden></div></div><div id="altaCom"></div>';
+    caja.innerHTML = '<div class="selector-com"><input id="buscaCom" placeholder="Escribí para buscar…" autocomplete="off"><div class="lista" hidden></div></div><div id="altaCom"></div>' +
+      (ED.comitentePliego ? '<p class="ayuda-campo">El pliego dice: <b>' + esc(ED.comitentePliego) + '</b>. Buscalo en la lista o agregalo.</p>' : '');
     var inp = $('#buscaCom'), lista = $('.lista', caja);
+    if (ED.comitentePliego) inp.value = ED.comitentePliego;
     function mostrar() {
       var q = normalizar(inp.value).trim();
       // Cada palabra escrita tiene que ser el comienzo de alguna palabra del nombre ("muni bella" encuentra "Municipalidad de Bella Vista").
@@ -749,7 +774,8 @@
         return { fila: 'Ítem', titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: numInput(f.cantidad), precioUnitario: numInput(f.precioUnitario),
           costoUnitario: numInput(f.costoUnitario), sinCargo: !!f.sinCargo };
       }),
-      alcance: ED.alcance
+      alcance: ED.alcance,
+      pliegoId: ED.pliegoId || undefined
     };
   }
 
@@ -782,6 +808,7 @@
     var c = $('#cuerpoPaso');
     var avisos = r.errores.map(function (x) { return aviso('error', esc(x)); }).join('') + r.avisos.map(function (x) { return aviso('ambar', esc(x)); }).join('');
     if (!r.errores.length && !r.avisos.length) avisos = aviso('ok', 'Todo en orden. Se puede emitir.');
+    avisos += (r.info || []).map(function (x) { return aviso('info', esc(x)); }).join('');
     var alc = S.ini.listas.BLOQUES_ALCANCE.map(function (b) {
       var x = ED.alcance[b] || { activo: false, texto: '' };
       return '<div class="bloque-alcance"><label class="check"><input type="checkbox" data-alc="' + esc(b) + '"' + (x.activo ? ' checked' : '') + '> ' + esc(b) + '</label>' +
@@ -826,6 +853,226 @@
   }
 
   // ======================= precios =======================
+  // ======================= pliego + IA =======================
+  ICONO.pdf = '<svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
+  ICONO.hoja = '<svg class="i" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 8v8M8 12h8"/></svg>';
+  var MAX_PLIEGO = 32 * 1024 * 1024, TROZO_PLIEGO = 4 * 1024 * 1024;
+
+  function chipPliego(e) {
+    var c = { 'Listo': 'e-adjudicado', 'Leyendo': 'e-emitido', 'Subido': 'e-borrador', 'Error': 'e-rechazado' }[e] || 'e-borrador';
+    return '<span class="estado ' + c + '">' + esc(e === 'Listo' ? 'Leído' : e) + '</span>';
+  }
+  function mb(b) { return (b / 1048576).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' MB'; }
+
+  function pantallaSubirPliego() {
+    titulo('Desde el pliego');
+    $('#vista').innerHTML = '<section class="pagina"><div class="tarjeta"><h3>Elegí el PDF del pliego</h3>' +
+      '<p class="nota">Puede ser el pliego entero o solo las partes que sirven para cotizar (planilla de cómputo, especificaciones técnicas, condiciones). Hasta 32 MB.</p>' +
+      '<label class="elegir-archivo"><input type="file" id="archivoPliego" accept="application/pdf,.pdf">' + ICONO.pdf + '<span id="nombreArchivo">Tocá para elegir el archivo</span></label>' +
+      '<div id="estadoArchivo"></div>' +
+      '<div class="botones"><button class="btn primario" id="subirPliego" disabled>Subir y leer</button></div></div>' +
+      '<p class="nota">Claude propone qué hay que cotizar; vos revisás y elegís qué pasa al presupuesto. <b>Nunca pone precios.</b></p></section>';
+    var archivo = null;
+    $('#archivoPliego').addEventListener('change', function (e) {
+      archivo = e.target.files[0] || null;
+      var est = $('#estadoArchivo'), btn = $('#subirPliego');
+      btn.disabled = true; est.innerHTML = '';
+      if (!archivo) { $('#nombreArchivo').textContent = 'Tocá para elegir el archivo'; return; }
+      $('#nombreArchivo').innerHTML = '<b>' + esc(archivo.name) + '</b> · ' + mb(archivo.size);
+      if (!/\.pdf$/i.test(archivo.name)) { est.innerHTML = aviso('error', 'Tiene que ser un PDF.'); return; }
+      if (archivo.size > MAX_PLIEGO) { est.innerHTML = aviso('error', 'Pesa ' + mb(archivo.size) + ' y el tope es 32 MB. Subí solo las partes que sirven para cotizar (planilla de cómputo, especificaciones, condiciones).'); return; }
+      btn.disabled = false;
+    });
+    $('#subirPliego').onclick = function () { if (archivo) subirPliego(archivo); };
+  }
+
+  function progresoPliego(texto, parte, total, nota) {
+    var pct = total ? Math.round(parte / total * 100) : null;
+    $('#vista').innerHTML = '<section class="pagina"><div class="tarjeta progreso-pliego"><div class="spinner"></div><h3>' + esc(texto) + '</h3>' +
+      (pct != null ? '<div class="barra-progreso"><div style="width:' + pct + '%"></div></div>' : '') +
+      (nota ? '<p class="nota">' + nota + '</p>' : '') + '</div></section>';
+  }
+
+  function leerTrozo(archivo, n) {
+    return new Promise(function (ok, mal) {
+      var fr = new FileReader();
+      fr.onload = function () { ok(String(fr.result).replace(/^data:[^,]*,/, '')); };
+      fr.onerror = function () { mal({ error: 'No se pudo leer el archivo del celular. Elegilo de nuevo.' }); };
+      fr.readAsDataURL(archivo.slice(n * TROZO_PLIEGO, Math.min(archivo.size, (n + 1) * TROZO_PLIEGO)));
+    });
+  }
+
+  /** Manda un trozo al ayudante de Google; reintenta 3 veces si se corta la señal. */
+  function mandarTrozo(subida, cuerpo, intento) {
+    return fetch(subida.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ __pliego: cuerpo }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (!j.ok) throw { error: j.error, final: true }; return j; })
+      .catch(function (e) {
+        if (e && e.final) throw e;
+        if ((intento || 0) >= 3) throw { error: 'Se cortó la subida. Revisá la señal y probá de nuevo.' };
+        return new Promise(function (r) { setTimeout(r, 2000 * ((intento || 0) + 1)); }).then(function () { return mandarTrozo(subida, cuerpo, (intento || 0) + 1); });
+      });
+  }
+
+  function subirPliego(archivo) {
+    var total = Math.ceil(archivo.size / TROZO_PLIEGO), prep;
+    progresoPliego('Preparando la subida…', 0, total);
+    api('prepararPliego', { nombre: archivo.name, bytes: archivo.size }).then(function (r) {
+      prep = r;
+      var cadena = Promise.resolve(null);
+      for (var n = 0; n < total; n++) (function (n) {
+        cadena = cadena.then(function () {
+          progresoPliego('Subiendo el pliego…', n, total, 'Parte ' + (n + 1) + ' de ' + total + '. No cierres esta pantalla.');
+          return leerTrozo(archivo, n).then(function (b64) {
+            return mandarTrozo(prep.subida, { id: prep.id, vence: prep.subida.vence, firma: prep.subida.firma, bytes: archivo.size, nombre: archivo.name, n: n, b64: b64 });
+          });
+        });
+      })(n);
+      return cadena;
+    }).then(function (fin) {
+      progresoPliego('Subiendo el pliego…', total, total, 'Confirmando…');
+      return api('pliegoSubido', { id: prep.id, driveId: fin.driveId, fileId: fin.fileId, recibo: fin.recibo });
+    }).then(function () {
+      location.hash = '#/pliego/' + encodeURIComponent(prep.id) + '/leer';
+    }).catch(function (e) { fallo(e); pantallaSubirPliego(); });
+  }
+
+  function pantallaPliego(id) {
+    titulo('Pliego');
+    var leer = /\/leer$/.test(location.hash);
+    if (leer) history.replaceState(null, '', '#/pliego/' + encodeURIComponent(id));
+    cargando('Abriendo el pliego…');
+    api('pliego', { id: id }).then(function (pl) {
+      if (pl.estado === 'Listo') return dibujarPliego(pl);
+      if (pl.estado === 'Leyendo') return esperarLectura(id);
+      if (pl.estado === 'Subido' && leer) return leerPliego(id);
+      dibujarPliegoSinLeer(pl);
+    }).catch(function (e) { fallo(e); ir('#/nuevo'); });
+  }
+
+  function dibujarPliegoSinLeer(pl) {
+    $('#vista').innerHTML = '<section class="pagina"><div class="tarjeta"><h3>' + esc(pl.nombre) + '</h3>' +
+      (pl.error ? aviso('error', esc(pl.error)) : aviso('info', 'El pliego está subido pero todavía no se leyó.')) +
+      '<div class="botones"><button class="btn primario" id="leerOtraVez">' + (pl.error ? 'Probar de nuevo' : 'Leer con Claude') + '</button></div></div></section>';
+    $('#leerOtraVez').onclick = function () { leerPliego(pl.id); };
+  }
+
+  var NOTA_LECTURA = 'Claude está leyendo el pliego. Suele tardar entre 1 y 4 minutos según el largo. Si cerrás esta pantalla sigue leyendo: lo encontrás después en <b>Nuevo</b>.';
+
+  function leerPliego(id) {
+    progresoPliego('Leyendo el pliego…', null, null, NOTA_LECTURA);
+    api('leerPliego', { id: id }, true).then(function (pl) {
+      if (pl.estado === 'Listo') return mostrarSiSigue(id, function () { dibujarPliego(pl); });
+      esperarLectura(id);
+    }).catch(function (e) {
+      // Se cortó la conexión pero el servidor puede seguir leyendo: se pregunta cada 10 segundos.
+      if (e && /conexión/.test(e.error || '')) return esperarLectura(id);
+      mostrarSiSigue(id, function () { fallo(e); pantallaPliego(id); });
+    });
+  }
+
+  /** Solo dibuja si la persona sigue en la pantalla de ese pliego. */
+  function mostrarSiSigue(id, fn) { if (location.hash.indexOf('#/pliego/' + encodeURIComponent(id)) === 0) fn(); }
+
+  function esperarLectura(id, vueltas) {
+    vueltas = vueltas || 0;
+    mostrarSiSigue(id, function () { progresoPliego('Leyendo el pliego…', null, null, NOTA_LECTURA); });
+    setTimeout(function () {
+      if (location.hash.indexOf('#/pliego/' + encodeURIComponent(id)) !== 0) return;
+      api('pliego', { id: id }).then(function (pl) {
+        if (pl.estado === 'Leyendo' && vueltas < 60) return esperarLectura(id, vueltas + 1);
+        mostrarSiSigue(id, function () { pl.estado === 'Listo' ? dibujarPliego(pl) : dibujarPliegoSinLeer(pl); });
+      }).catch(function () { esperarLectura(id, vueltas + 1); });
+    }, 10000);
+  }
+
+  function pag(n) { return n ? ' <span class="pag">pág. ' + n + '</span>' : ''; }
+
+  function dibujarPliego(pl) {
+    var r = pl.resultado || { datosGenerales: {}, items: [], especificaciones: [], condiciones: [], paraRevisar: [] }, g = r.datosGenerales;
+    titulo('Pliego leído');
+    var datos = [['Obra', g.obra], ['Comitente', g.comitente], ['Ubicación', g.ubicacion], ['Expediente', g.expediente], ['Plazo de obra', g.plazoObra], ['Apertura', g.fechaApertura]]
+      .filter(function (x) { return x[1]; });
+    var seccion = null;
+    var items = r.items.map(function (it, i) {
+      var cab = '';
+      if (it.seccion && it.seccion !== seccion) { seccion = it.seccion; cab = '<div class="pl-seccion">' + esc(it.seccion) + '</div>'; }
+      var t = tipoItem(it.itemTipoId);
+      return cab + '<label class="pl-item' + (it.paraRevisar ? ' revisar' : '') + '"><input type="checkbox" data-it="' + i + '"' + (it.paraRevisar ? '' : ' checked') + '>' +
+        '<span><b>' + (it.numero ? esc(it.numero) + ' · ' : '') + esc(it.descripcion) + '</b>' +
+        '<small>' + (it.cantidad != null ? fmt(it.cantidad) + ' ' : 'Sin cantidad ') + esc(it.unidad || it.unidadPliego || '') + ' · ' + esc(t ? t.nombre : 'Otro ítem') + pag(it.pagina) + '</small>' +
+        (it.paraRevisar && it.motivo ? '<small class="motivo">' + ICONO.alerta + esc(it.motivo) + '</small>' : '') + '</span></label>';
+    }).join('');
+    var bloques = S.ini.listas.BLOQUES_ALCANCE;
+    var cond = bloques.map(function (b) {
+      var l = r.condiciones.map(function (c, i) { return [c, i]; }).filter(function (x) { return x[0].bloque === b; });
+      if (!l.length) return '';
+      return '<div class="pl-seccion">' + esc(b) + '</div>' + l.map(function (x) {
+        return '<label class="pl-item' + (x[0].paraRevisar ? ' revisar' : '') + '"><input type="checkbox" data-co="' + x[1] + '"' + (x[0].paraRevisar ? '' : ' checked') + '><span>' + esc(x[0].texto) + pag(x[0].pagina) + '</span></label>';
+      }).join('');
+    }).join('');
+    var requisitos = r.condiciones.filter(function (c) { return bloques.indexOf(c.bloque) < 0; });
+    var revisar = r.paraRevisar.map(function (x) { return aviso('ambar', esc(x.texto) + pag(x.pagina)); }).join('');
+    $('#vista').innerHTML = '<section class="pagina">' +
+      '<div class="tarjeta"><h3>' + esc(pl.nombre) + '</h3>' + (pl.driveUrl ? '<a class="btn texto" href="' + esc(pl.driveUrl) + '" target="_blank" rel="noopener">' + ICONO.pdf + ' Abrir el PDF</a>' : '') +
+      '<p class="nota">Claude propone; vos decidís. Tildá lo que pasa al presupuesto. Lo que está en <span class="txt-ambar">naranja</span> conviene mirarlo en el pliego.</p></div>' +
+      (revisar ? '<div class="tarjeta"><h3>Para revisar antes de cotizar</h3>' + revisar + '</div>' : '') +
+      '<div class="tarjeta"><h3>Datos de la obra</h3>' + (datos.length ? '<dl class="meta">' + datos.map(function (m) { return '<dt>' + esc(m[0]) + '</dt><dd>' + esc(m[1]) + '</dd>'; }).join('') + '</dl>' : '<p class="nota">El pliego no trae datos generales claros.</p>') +
+      (g.presupuestoOficial ? aviso('info', 'Presupuesto oficial: <b>' + plata(g.presupuestoOficial, g.monedaOficial) + '</b> (' + esc({ 'IVA incluido': 'con IVA', 'Sin IVA': 'sin IVA' }[g.oficialConIva] || 'el pliego no dice si es con IVA') + '). No se copia: sirve para comparar en la revisión.') : '') + '</div>' +
+      '<div class="tarjeta"><h3>Ítems a cotizar <span class="contador-pl" id="cuentaItems"></span></h3>' + (items || '<p class="nota">No encontró ítems. Podés armar el presupuesto igual y cargarlos a mano.</p>') +
+      (r.items.length ? '<div class="botones"><button class="btn chico" id="todosItems">Tildar todos</button><button class="btn chico" id="ningunItem">Destildar todos</button></div>' : '') + '</div>' +
+      (cond ? '<div class="tarjeta"><h3>Alcance y condiciones</h3><p class="nota" style="margin-top:-4px">Lo tildado va a la hoja 2 del presupuesto; después lo podés corregir.</p>' + cond + '</div>' : '') +
+      (requisitos.length ? '<div class="tarjeta"><h3>Para presentar la oferta</h3><p class="nota" style="margin-top:-4px">No va en el presupuesto: es lo que pide el pliego para cotizar.</p><ul class="pl-lista">' +
+        requisitos.map(function (c) { return '<li>' + esc(c.texto) + pag(c.pagina) + '</li>'; }).join('') + '</ul></div>' : '') +
+      (r.especificaciones.length ? '<details class="tarjeta"><summary><b>Especificaciones que pesan en el costo (' + r.especificaciones.length + ')</b></summary><ul class="pl-lista">' +
+        r.especificaciones.map(function (e) { return '<li><b>' + esc(e.tema) + ':</b> ' + esc(e.texto) + pag(e.pagina) + '</li>'; }).join('') + '</ul></details>' : '') +
+      '<div id="confirmar"></div><div class="pie-asistente"><button class="btn primario" id="armarPres">Armar el presupuesto</button></div></section>';
+    var contar = function () {
+      var n = $$('[data-it]:checked').length;
+      $('#cuentaItems').textContent = '· ' + n + ' de ' + r.items.length;
+      $('#armarPres').textContent = n ? 'Armar el presupuesto con ' + n + (n === 1 ? ' ítem' : ' ítems') : 'Armar el presupuesto sin ítems';
+    };
+    $$('[data-it]').forEach(function (c) { c.addEventListener('change', contar); });
+    if ($('#todosItems')) { $('#todosItems').onclick = function () { $$('[data-it]').forEach(function (c) { c.checked = true; }); contar(); }; $('#ningunItem').onclick = function () { $$('[data-it]').forEach(function (c) { c.checked = false; }); contar(); }; }
+    contar();
+    $('#armarPres').onclick = function () {
+      var elegidos = $$('[data-it]:checked').map(function (c) { return r.items[Number(c.dataset.it)]; });
+      var conds = $$('[data-co]:checked').map(function (c) { return r.condiciones[Number(c.dataset.co)]; });
+      armarDesdePliego(pl, elegidos, conds);
+    };
+  }
+
+  /** Arma un borrador nuevo con lo elegido: datos de la obra, secciones e ítems (sin precio) y los bloques de alcance. */
+  function armarDesdePliego(pl, items, conds) {
+    var g = pl.resultado.datosGenerales;
+    var previo = leerLocal();
+    if (previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length) && !armarDesdePliego.confirmado) {
+      return confirmarInline('Tenés otro presupuesto a medio armar (<b>' + esc(previo.ed.p.obra || 'sin nombre') + '</b>) sin guardar en el sistema. Si seguís, se reemplaza.', 'Seguir igual', function () {
+        armarDesdePliego.confirmado = true; armarDesdePliego(pl, items, conds); armarDesdePliego.confirmado = false;
+      }, true);
+    }
+    ED = editorNuevo();
+    ED.pliegoId = pl.id;
+    ED.p.obra = g.obra || ''; ED.p.ubicacion = g.ubicacion || ''; ED.p.expediente = g.expediente || '';
+    var q = normalizar(g.comitente);
+    var com = q && S.ini.comitentes.find(function (c) { return normalizar(c.nombre) === q; });
+    if (com) { ED.p.comitenteId = com.id; ED.p.comitente = com.nombre; } else if (g.comitente) ED.comitentePliego = g.comitente;
+    var seccion = null;
+    items.forEach(function (it) {
+      if (it.seccion && it.seccion !== seccion) { seccion = it.seccion; ED.items.push({ fila: 'Sección', titulo: it.seccion }); }
+      var t = tipoItem(it.itemTipoId);
+      ED.items.push({ fila: 'Ítem', titulo: it.descripcion, itemTipoId: it.itemTipoId, unidad: t && t.unidad ? t.unidad : it.unidad, cantidad: it.cantidad != null ? String(it.cantidad) : '',
+        precioUnitario: null, costoUnitario: null, sinCargo: false });
+    });
+    conds.forEach(function (c) {
+      var b = ED.alcance[c.bloque] || (ED.alcance[c.bloque] = { activo: false, texto: '' });
+      b.activo = true; b.texto = (b.texto ? b.texto + '\n' : '') + '• ' + c.texto;
+    });
+    ED.sucio = true; guardarLocal();
+    toast('Listo: revisá los datos y poné los precios.', 'ok');
+    location.hash = '#/nuevo/seguir';
+  }
+
   function pantallaPrecios(sub) {
     titulo('Precios');
     $('#vista').innerHTML = '<section class="pagina"><div class="segmento"><button data-seg="referencias" class="' + (sub === 'referencias' ? 'sel' : '') + '">Referencias</button>' +
