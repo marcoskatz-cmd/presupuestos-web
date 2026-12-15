@@ -11,12 +11,14 @@
 <link rel="stylesheet" href="https://app.ingecosa.com.ar/ingeco.css">
 <script src="https://app.ingecosa.com.ar/ingeco.js" defer></script>
 <link rel="stylesheet" href="estilos.css">
+<link rel="stylesheet" href="hoja.css">
 </head>
 <body>
 <header class="barra">
   <button class="ig-volver" data-ig-volver aria-label="Volver a la App INGECO"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
   <img src="logo-ingeco.png" alt="INGECO" class="logo">
   <div class="barra-titulo" id="barraTitulo">Presupuestador</div>
+  <button class="barra-btn" id="btnAyuda" aria-label="Cómo se usa"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg></button>
   <button class="barra-btn" id="btnAdmin" hidden aria-label="Usuarios y parámetros"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
 
@@ -25,10 +27,10 @@
 </main>
 
 <nav class="nav" id="nav" hidden>
+  <button data-tab="inicio" id="tabInicio"><svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg><span>Inicio</span></button>
+  <button data-tab="costeos" id="tabCosteos"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/></svg><span>Costeos</span></button>
   <button data-tab="presupuestos" class="activo"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Presupuestos</span></button>
-  <button data-tab="nuevo" id="tabNuevo"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Nuevo</span></button>
   <button data-tab="precios" id="tabPrecios"><svg class="i" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg><span>Precios</span></button>
-  <button data-tab="ayuda"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span>Ayuda</span></button>
 </nav>
 
 <div class="toast" id="toast" role="status" hidden></div>
@@ -36,9 +38,19 @@
 <template id="tplAyuda">
   <section class="pagina ayuda">
     <h2>Cómo se usa</h2>
+    <details open><summary>Costear una obra (la hoja de costeo)</summary>
+      <ol>
+        <li>En <b>Inicio</b> elegí cómo empezar: de una plantilla, de un costeo anterior, en blanco o de un pliego.</li>
+        <li>Arriba van los <b>datos de la obra</b> (espesor, producción, dólar…). Todos los renglones los usan: si cambiás la producción, se recalcula todo.</li>
+        <li>Tocá un renglón para cambiarlo. Con <b>Precios</b> buscás lo que ya se usó en otros costeos y en las referencias, con quién lo cargó y cuándo.</li>
+        <li>Abajo ves el <b>costo directo</b> y el precio con cada k. Tocá la barra para ver el desglose por rubro, por m² o por mes.</li>
+        <li>Se guarda solo. Con las flechas de arriba deshacés y rehacés; en <b>⋯ → Historial</b> volvés a cualquier versión.</li>
+        <li><span class="txt-ambar">supuesto</span> = un valor que falta confirmar. <span class="txt-ambar">viejo</span> = un precio de hace más de 60 días.</li>
+      </ol>
+    </details>
     <details open><summary>Armar un presupuesto nuevo</summary>
       <ol>
-        <li>Tocá <b>Nuevo</b> abajo.</li>
+        <li>En <b>Inicio</b>, tocá “¿Un presupuesto sin costeo? Armarlo directo”, o abrí uno de <b>Presupuestos</b>.</li>
         <li><b>Datos generales:</b> obra, comitente (elegilo de la lista; si no está, “Agregar comitente”), rubro, tipo y marco.</li>
         <li><b>Condiciones:</b> elegí si los precios van <b>con IVA incluido</b> o <b>sin IVA</b> (es obligatorio), la moneda, el dólar y la validez.</li>
         <li><b>Ítems:</b> agregá secciones y renglones. El tipo de ítem fija la unidad. Al lado del precio ves a cuánto se cotizó ese ítem la última vez.</li>
@@ -48,9 +60,9 @@
     </details>
     <details><summary>Empezar desde el pliego de la obra</summary>
       <ol>
-        <li>Tocá <b>Nuevo</b> y después <b>Desde el pliego de la obra</b>.</li>
+        <li>En <b>Inicio</b>, tocá <b>De un pliego</b>.</li>
         <li>Elegí el PDF (hasta 32 MB). Si el pliego es más pesado, subí solo la planilla de cómputo, las especificaciones y las condiciones.</li>
-        <li>Claude lo lee (de 1 a 4 minutos). Si cerrás la pantalla sigue leyendo: lo encontrás después en <b>Nuevo</b>.</li>
+        <li>Claude lo lee (de 1 a 4 minutos). Si cerrás la pantalla sigue leyendo: lo encontrás después en <b>Inicio → De un pliego</b>.</li>
         <li>Revisá lo que encontró: cada ítem dice en qué página está. Lo que está en naranja conviene mirarlo en el pliego. Tildá lo que va.</li>
         <li>Tocá <b>Armar el presupuesto</b>: quedan cargados los datos de la obra, los ítems con sus cantidades y el alcance. <b>Los precios los ponés vos</b>: Claude nunca pone precios.</li>
       </ol>
@@ -86,6 +98,8 @@
   </section>
 </template>
 
+<script src="motor.js"></script>
+<script src="hoja.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -87,6 +87,10 @@
   function puedeCargar() { return rol() === 'INGENIERO' || rol() === 'ADMIN'; }
   function tipoItem(id) { return (S.ini.itemsTipo || []).find(function (t) { return t.id === id; }); }
 
+  // ======================= hoja de costeo (hoja.js) =======================
+  var Hoja = window.PresuHoja({ api: api, esc: esc, toast: toast, fallo: fallo, ir: ir, titulo: titulo, $: $, $$: $$, ICONO: ICONO, S: S,
+    ocupado: ocupado, cargando: cargando, chipEstado: chipEstado, plata: plata, marcarTab: marcarTab });
+
   // ======================= arranque =======================
   function pantallaSinAcceso(msg) {
     $('#nav').hidden = true;
@@ -101,11 +105,10 @@
     api('inicio').then(function (d) {
       S.ini = d;
       $('#nav').hidden = false;
-      $('#tabNuevo').hidden = !puedeCargar();
-      $('#tabPrecios').hidden = !puedeCargar();
-      $('#nav').style.gridTemplateColumns = puedeCargar() ? 'repeat(4, 1fr)' : 'repeat(2, 1fr)';
+      ['#tabInicio', '#tabCosteos', '#tabPrecios'].forEach(function (t) { $(t).hidden = !puedeCargar(); });
+      $('#nav').style.gridTemplateColumns = puedeCargar() ? 'repeat(4, 1fr)' : '1fr';
       $('#btnAdmin').hidden = rol() !== 'ADMIN';
-      ir(location.hash || '#/presupuestos');
+      ir(location.hash && location.hash !== '#/' ? location.hash : (puedeCargar() ? '#/inicio' : '#/presupuestos'));
     }).catch(fallo);
   }
 
@@ -119,12 +122,16 @@
     if (!S.ini) return;
     var h = location.hash.replace(/^#\//, '').split('/');
     window.scrollTo(0, 0);
+    if (h[0] === 'costeo' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.hoja(decodeURIComponent(h[1])); }
+    Hoja.salir();
+    if (h[0] === 'inicio' && puedeCargar()) { marcarTab('inicio'); return Hoja.inicio(); }
+    if (h[0] === 'costeos' && puedeCargar()) { marcarTab('costeos'); return Hoja.costeos(h[1]); }
     if (h[0] === 'ver' && h[1]) { marcarTab('presupuestos'); return pantallaVer(decodeURIComponent(h[1])); }
-    if (h[0] === 'editar' && h[1] && puedeCargar()) { marcarTab('nuevo'); return abrirEditor(decodeURIComponent(h[1])); }
-    if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('nuevo'); return pantallaNuevo(h[1]); }
-    if (h[0] === 'pliego' && puedeCargar()) { marcarTab('nuevo'); return h[1] ? pantallaPliego(decodeURIComponent(h[1])) : pantallaSubirPliego(); }
+    if (h[0] === 'editar' && h[1] && puedeCargar()) { marcarTab('presupuestos'); return abrirEditor(decodeURIComponent(h[1])); }
+    if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('presupuestos'); return pantallaNuevo(h[1]); }
+    if (h[0] === 'pliego' && puedeCargar()) { marcarTab('inicio'); return h[1] ? pantallaPliego(decodeURIComponent(h[1])) : pantallaSubirPliego(); }
     if (h[0] === 'precios' && puedeCargar()) { marcarTab('precios'); return pantallaPrecios(h[1] || 'referencias'); }
-    if (h[0] === 'ayuda') { marcarTab('ayuda'); titulo('Ayuda'); $('#vista').innerHTML = ''; $('#vista').appendChild($('#tplAyuda').content.cloneNode(true)); return; }
+    if (h[0] === 'ayuda') { marcarTab(''); titulo('Ayuda'); $('#vista').innerHTML = ''; $('#vista').appendChild($('#tplAyuda').content.cloneNode(true)); return; }
     if (h[0] === 'admin' && rol() === 'ADMIN') { marcarTab(''); return pantallaAdmin(); }
     marcarTab('presupuestos'); pantallaLista();
   }
@@ -134,6 +141,7 @@
     ir('#/' + b.dataset.tab);
   });
   $('#btnAdmin').addEventListener('click', function () { ir('#/admin'); });
+  $('#btnAyuda').addEventListener('click', function () { ir('#/ayuda'); });
 
   // ======================= lista =======================
   function pantallaLista() {
@@ -188,7 +196,7 @@
     var cont = $('#resultados'); if (!cont) return;
     if (!l.length) {
       cont.innerHTML = '<div class="vacio">' + ((S.lista || []).length ? 'Ningún presupuesto coincide con la búsqueda.' :
-        (puedeCargar() ? 'Todavía no hay presupuestos. Tocá <b>Nuevo</b> para armar el primero.' : 'Todavía no hay presupuestos emitidos.')) + '</div>';
+        (puedeCargar() ? 'Todavía no hay presupuestos. Armalo desde <b>Inicio</b> o desde una hoja de costeo.' : 'Todavía no hay presupuestos emitidos.')) + '</div>';
       return;
     }
     cont.innerHTML = '<div class="contador">' + l.length + (l.length === 1 ? ' presupuesto' : ' presupuestos') + '</div>' + l.map(function (p) {
