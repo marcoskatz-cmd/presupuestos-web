@@ -24,7 +24,7 @@ function motorNumero(v) {
   var s = String(v === undefined || v === null ? '' : v).trim().replace(/\$|\s|USD/gi, '');
   if (!s) return 0;
   if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
-  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   var n = Number(s);
   return isFinite(n) ? n : 0;
 }
@@ -60,8 +60,12 @@ function motorFormula_(expr, vars) {
   while (i < s.length) {
     var c = s[i];
     if (/\s/.test(c)) { i++; continue; }
-    var mNum = s.slice(i).match(/^\d+(?:[.,]\d+)?/);
-    if (mNum) { toks.push({ t: 'n', v: Number(mNum[0].replace(',', '.')) }); i += mNum[0].length; continue; }
+    var mNum = s.slice(i).match(/^\d[\d.,]*/);
+    if (mNum) {
+      // número argentino: "1.400" = mil cuatrocientos, "1,5" = uno y medio; "2.5" también se entiende como 2,5
+      if (!/^\d+([.,]\d+)?$/.test(mNum[0]) && !/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(mNum[0])) throw new Error('No entiendo el número "' + mNum[0] + '" de la fórmula.');
+      toks.push({ t: 'n', v: motorNumero(mNum[0]) }); i += mNum[0].length; continue;
+    }
     var mId = s.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/);
     if (mId) {
       if (MOTOR_VARIABLES.indexOf(mId[0]) < 0) throw new Error('No entiendo la fórmula: "' + mId[0] + '" no es un dato de la obra.');
@@ -137,7 +141,7 @@ function motorRenglon_(r, d, der) {
       cuenta = motorCorto_(N(v.cantidad)) + ' × ' + din(N(v.precioDia)) + '/día ÷ ' + motorCorto_(d.prodDia) + ' ' + (d.unidad || 't') + '/día'; break;
     case 'cuadrilla':
       conProd();
-      var puestos = Array.isArray(v.puestos) ? v.puestos : [];
+      var puestos = Array.isArray(v.puestos) ? v.puestos.filter(function (p) { return p && typeof p === 'object'; }) : [];
       var dia = puestos.reduce(function (s, p) { return s + N(p.cantidad) * N(p.jornal); }, 0);
       var gente = puestos.reduce(function (s, p) { return s + N(p.cantidad); }, 0);
       if (v.paga === 'mes') {
@@ -189,6 +193,8 @@ function motorRenglon_(r, d, der) {
  */
 function motorCalcular(hoja) {
   hoja = hoja || {};
+  // lo que no es un renglón se toma como renglón vacío: el motor no se cae nunca
+  var lista = (Array.isArray(hoja.renglones) ? hoja.renglones : []).map(function (r) { return r && typeof r === 'object' ? r : {}; });
   var d0 = hoja.datos || {}, N = motorNumero;
   var d = {
     unidad: d0.unidad || 't', espesorCm: N(d0.espesorCm), anchoM: N(d0.anchoM), densidad: N(d0.densidad), prodDia: N(d0.prodDia),
@@ -202,7 +208,7 @@ function motorCalcular(hoja) {
   var aM2 = function (x) { return d.unidad === 'm²' ? x : (d.unidad === 't' && tPorM2 > 0 ? x * tPorM2 : null); };
 
   var avisos = [];
-  var renglones = (hoja.renglones || []).map(function (r) {
+  var renglones = lista.map(function (r) {
     var sal = { id: r.id, porUnidad: 0, usd: 0, incidencia: 0, cuenta: '', error: '' };
     try {
       var c = motorRenglon_(r, d, der);
@@ -225,7 +231,7 @@ function motorCalcular(hoja) {
   });
 
   var rubros = [], porRubro = {};
-  (hoja.renglones || []).forEach(function (r, i) {
+  lista.forEach(function (r, i) {
     var nombre = r.rubro || 'Sin rubro';
     if (!porRubro[nombre]) { porRubro[nombre] = { rubro: nombre, subtotal: 0, usd: 0, incidencia: 0 }; rubros.push(porRubro[nombre]); }
     porRubro[nombre].subtotal += renglones[i].porUnidad;
@@ -233,20 +239,20 @@ function motorCalcular(hoja) {
   rubros.forEach(function (x) { x.usd = d.dolar > 0 ? x.subtotal / d.dolar : 0; x.incidencia = total ? x.subtotal / total * 100 : 0; });
 
   // ---------- avisos ----------
-  (hoja.renglones || []).forEach(function (r, i) {
-    var f = r.fuente || {}, v = r.valores || {}, res = renglones[i];
+  lista.forEach(function (r, i) {
+    var f = r.fuente || {}, v = r.valores || {}, res = renglones[i], nombre = r.concepto || 'Un renglón sin nombre';
     if (res.error || !res.porUnidad) {
-      avisos.push({ renglonId: r.id, tipo: 'vacio', texto: res.error ? res.error : r.concepto + ' está en cero.' });
+      avisos.push({ renglonId: r.id, tipo: 'vacio', texto: res.error ? res.error : nombre + ' está en cero.' });
     }
     if (f.tipo === 'supuesto' && !r.confirmado) {
-      avisos.push({ renglonId: r.id, tipo: 'supuesto', texto: r.concepto + ' es un supuesto' + (f.texto ? ' (' + f.texto + ')' : '') + ': confirmalo o cambialo.' });
+      avisos.push({ renglonId: r.id, tipo: 'supuesto', texto: nombre + ' es un supuesto' + (f.texto ? ' (' + f.texto + ')' : '') + ': confirmalo o cambialo.' });
     }
     if (d.hoy && d.diasViejo > 0 && f.fecha) {
       var dias = motorDias_(f.fecha, d.hoy);
-      if (dias !== null && dias > d.diasViejo) avisos.push({ renglonId: r.id, tipo: 'viejo', texto: 'El valor de ' + r.concepto + ' es de hace ' + dias + ' días.' });
+      if (dias !== null && dias > d.diasViejo) avisos.push({ renglonId: r.id, tipo: 'viejo', texto: 'El valor de ' + nombre + ' es de hace ' + dias + ' días.' });
     }
     if (f.precioVenta && r.forma !== 'conK') {
-      avisos.push({ renglonId: r.id, tipo: 'precioVenta', texto: r.concepto + ' sale de un precio de venta: ya trae margen. Usá "Precio con k a sacar" para no contarlo dos veces.' });
+      avisos.push({ renglonId: r.id, tipo: 'precioVenta', texto: nombre + ' sale de un precio de venta: ya trae margen. Usá "Precio con k a sacar" para no contarlo dos veces.' });
     }
     if (r.forma === 'viaje' && v.entero && d.prodDia > 0 && N(v.carga) > 0) {
       var carga = N(v.carga), llenos = Math.floor(d.prodDia / carga + 1e-9), resto = d.prodDia - llenos * carga;
@@ -258,14 +264,14 @@ function motorCalcular(hoja) {
       }
     }
   });
-  var conOperario = (hoja.renglones || []).filter(function (r) { return r.valores && r.valores.conOperario; });
+  var conOperario = lista.filter(function (r) { return r.valores && r.valores.conOperario; });
   if (conOperario.length) {
-    (hoja.renglones || []).forEach(function (r) {
+    lista.forEach(function (r) {
       if (r.forma !== 'cuadrilla') return;
-      var ops = ((r.valores || {}).puestos || []).filter(function (p) { return /operador/i.test(String(p.puesto || '')) && N(p.cantidad) > 0; });
+      var ops = (Array.isArray((r.valores || {}).puestos) ? r.valores.puestos : []).filter(function (p) { return p && /operador/i.test(String(p.puesto || '')) && N(p.cantidad) > 0; });
       if (!ops.length) return;
       var cuantos = ops.reduce(function (s, p) { return s + N(p.cantidad); }, 0);
-      avisos.push({ renglonId: r.id, tipo: 'dobleOperador', texto: conOperario.map(function (x) { return x.concepto; }).join(', ') +
+      avisos.push({ renglonId: r.id, tipo: 'dobleOperador', texto: conOperario.map(function (x) { return x.concepto || 'un alquiler'; }).join(', ') +
         ' ya ' + (conOperario.length > 1 ? 'traen' : 'trae') + ' operario en el alquiler y la cuadrilla tiene ' + motorCorto_(cuantos) +
         ' operador' + (cuantos === 1 ? '' : 'es') + ': puede estar contado dos veces.' });
     });

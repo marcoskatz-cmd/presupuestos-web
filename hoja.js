@@ -20,6 +20,12 @@ window.PresuHoja = function (P) {
   }
   function nuevoId() { return 'R' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4); }
   function copia(o) { return JSON.parse(JSON.stringify(o)); }
+  /** Id de este celular/navegador: el servidor lo usa para no tomar como choque un reintento propio. */
+  function dispositivo() {
+    var d = ''; try { d = localStorage.getItem('presu-dispositivo') || ''; } catch (e) { }
+    if (!d) { d = 'D' + Math.random().toString(36).slice(2, 12); try { localStorage.setItem('presu-dispositivo', d); } catch (e) { } }
+    return d;
+  }
   function miNombre() { return S.ini ? S.ini.usuario.nombre : ''; }
   var ICO = {
     mas: '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
@@ -208,7 +214,7 @@ window.PresuHoja = function (P) {
     var pend = null; try { pend = JSON.parse(localStorage.getItem(CLAVE(id)) || 'null'); } catch (e) { pend = null; }
     if (pend && pend.hoja) {
       if (String(pend.modificado) === String(H.modificado)) {
-        H.hoja = pend.hoja; if (pend.nombre) H.nombre = pend.nombre; H.sucio = true;
+        H.hoja = pend.hoja; if (pend.nombre) H.nombre = pend.nombre; if (pend.rubro !== undefined) H.rubro = pend.rubro; H.sucio = true;
         toast('Recuperé los cambios que quedaron en este celular. Se mandan ahora.', 'ok');
       } else H.conflictoPendiente = pend;
     }
@@ -587,10 +593,30 @@ window.PresuHoja = function (P) {
     recalcular(); cambio(true);
   }
 
+  /** A qué forma de cálculo corresponde un precio de la memoria según su unidad; null si no encaja en esta hoja. */
+  function formaPara(x, r) {
+    var u = String(x.unidadValor || '').toLowerCase(), hoja = unidad().toLowerCase();
+    if (u === 'mes') return 'alquiler';
+    if (u === 'día' || u === 'dia' || u === 'jornal') return 'dia';
+    if (u === 'viaje') return 'viaje';
+    if (u === 'l' || u === 'kg') return 'superficie';
+    if (!u || u === hoja) return (r.forma === 'porcentaje' || r.forma === 'conK') && hoja === 't' ? r.forma : (x.origen === 'venta' ? 'conK' : 'unidad');
+    if (u === 't' && r.forma === 'porcentaje') return 'porcentaje';
+    return null;
+  }
   function usarDeMemoria(x) {
     var r = renglon(H.editando); if (!r) return;
+    var forma = formaPara(x, r);
+    if (!forma) {
+      toast('Ese precio es por ' + x.unidadValor + ' y esta hoja se costea por ' + unidad() + ': no se puede usar tal cual. Cargalo con la forma de cálculo que corresponda.', 'error');
+      return;
+    }
     guardarFoto();
-    if (!PRINCIPAL[r.forma]) { r.forma = 'unidad'; r.valores = valoresPorDefecto('unidad'); }
+    if (r.forma !== forma) {
+      var nuevos = valoresPorDefecto(forma);
+      if (forma === 'conK') nuevos.k = (H.hoja.datos.ks || [])[1] || '';
+      r.forma = forma; r.valores = nuevos;
+    }
     r.valores[PRINCIPAL[r.forma]] = x.valor;
     r.moneda = x.moneda === 'USD' ? 'USD' : 'ARS';
     if (!r.concepto) r.concepto = x.concepto;
@@ -599,7 +625,8 @@ window.PresuHoja = function (P) {
       ref: x.referenciaId || x.costeoId || x.presupuestoId || '', fecha: x.fecha || hoyISO(), precioVenta: x.origen === 'venta' };
     r.confirmado = r.fuente.tipo !== 'supuesto';
     pintarEditor(); recalcular(); cambio();
-    toast('Precio tomado: ' + (x.moneda === 'USD' ? usd(x.valor) : pesos(x.valor)) + (x.unidadValor ? ' por ' + x.unidadValor : '') + '.', 'ok');
+    var forma = (MOTOR_FORMAS.find(function (f) { return f.id === r.forma; }) || {}).nombre;
+    toast('Precio tomado: ' + (x.moneda === 'USD' ? usd(x.valor) : pesos(x.valor)) + (x.unidadValor ? ' por ' + x.unidadValor : '') + '. Se calcula como “' + forma + '”.', 'ok');
   }
 
   function cerrarEditor(sinLimpiar) {
@@ -683,7 +710,7 @@ window.PresuHoja = function (P) {
     if (!h || !h.sucio || h.guardando || h.estado === 'conflicto') return;
     var enviado = estadoActual(h);
     h.guardando = true; h.estado = 'guardando'; pintarEstado();
-    var pl = { id: h.id, modificado: h.modificado, hoja: limpio(h.hoja), rubro: h.rubro };
+    var pl = { id: h.id, modificado: h.modificado, hoja: limpio(h.hoja), rubro: h.rubro, dispositivo: dispositivo() };
     if (String(h.nombre || '').trim()) pl.nombre = h.nombre.trim();
     api('guardarCosteo', pl).then(function (r) {
       h.guardando = false;
@@ -739,7 +766,7 @@ window.PresuHoja = function (P) {
     var origen = H.id;
     P.ocupado(btn, true, 'Guardando…');
     api('nuevoCosteo', { desde: 'costeo', id: origen, nombre: (lo.nombre || H.nombre) + ' (mi versión)' }).then(function (c) {
-      return api('guardarCosteo', { id: c.costeo.id, modificado: c.costeo.modificado, hoja: lo.hoja });
+      return api('guardarCosteo', { id: c.costeo.id, modificado: c.costeo.modificado, hoja: lo.hoja, dispositivo: dispositivo() });
     }).then(function (c) {
       try { localStorage.removeItem(CLAVE(origen)); } catch (e) { }
       H = null; S.costeos = null; toast('Guardé tus cambios en una hoja aparte.', 'ok'); abrirConDatos(c);
@@ -794,14 +821,15 @@ window.PresuHoja = function (P) {
             (i ? '<button class="btn chico" data-volver-a="' + x.n + '">Volver a esta</button>' : '<span class="nota">actual</span>') + '</div>';
         }).join('');
         $$('[data-volver-a]', sub).forEach(function (b) {
-          b.onclick = function () {
+          b.onclick = function () { enviarYLuego(function () {
             P.ocupado(b, true, 'Volviendo…');
             api('restaurarVersion', { id: H.id, n: Number(b.dataset.volverA), modificado: H.modificado }).then(function (c) {
-              guardarFoto();
+              H.deshacer = []; H.rehacer = [];
               H.hoja = c.hoja; H.modificado = c.costeo.modificado; H.costeo = c.costeo; H.sucio = false; H.estado = 'guardado';
-              pintarHoja(); toast('Volviste a la versión ' + b.dataset.volverA + '. Si no era, tocá deshacer.', 'ok');
+              try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { }
+              pintarHoja(); toast('Volviste a la versión ' + b.dataset.volverA + '. Si no era, volvé a la anterior desde el historial.', 'ok');
             }).catch(function (e) { P.ocupado(b, false); fallo(e); });
-          };
+          }); };
         });
       }).catch(fallo);
     });
