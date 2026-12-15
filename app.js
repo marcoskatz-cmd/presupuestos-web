@@ -273,6 +273,9 @@
 
   function dibujarAcciones(v) {
     var p = v.presupuesto, caja = $('#acciones'), b = [];
+    if (p.pdfUrl) b.push('<a class="btn primario" href="' + esc(p.pdfUrl) + '" target="_blank" rel="noopener">Abrir el PDF</a>');
+    b.push('<button class="btn' + (p.pdfUrl ? '' : ' primario') + '" data-acc="vista">' + (p.estado === 'Borrador' ? 'Vista previa del PDF' : 'Ver / imprimir') + '</button>');
+    if (p.veCostos && p.estado !== 'Borrador') b.push('<button class="btn" data-acc="generarPdf">' + (p.pdfUrl ? 'Volver a generar el PDF' : 'Guardar PDF en Drive') + '</button>');
     if (p.puedeEditar) {
       b.push('<button class="btn primario" data-acc="editar">Editar</button>');
       b.push('<button class="btn teal" data-acc="revisar">Revisar y emitir</button>');
@@ -294,6 +297,12 @@
       var btn = e.target.closest('[data-acc]'); if (!btn) return;
       var acc = btn.dataset.acc;
       if (acc === 'editar') return ir('#/editar/' + encodeURIComponent(p.id));
+      if (acc === 'vista') return abrirVistaPdf(p.id, btn);
+      if (acc === 'generarPdf') {
+        ocupado(btn, true, 'Generando…');
+        return api('pdf', { id: p.id }).then(function (r) { toast('PDF guardado en Drive.', 'ok'); window.open(r.pdfUrl, '_blank'); return api('ver', { id: p.id }).then(dibujarVer); })
+          .catch(function (er) { ocupado(btn, false); fallo(er); });
+      }
       if (acc === 'revisar') { sessionStorage.setItem('ir_a_paso', '4'); return ir('#/editar/' + encodeURIComponent(p.id)); }
       if (acc === 'estado') return confirmarInline('¿Pasar ' + p.id + ' a <b>' + esc(btn.dataset.estado.toLowerCase()) + '</b>?', 'Sí, cambiar', function (bt) {
         ocupado(bt, true); api('cambiarEstado', { id: p.id, estado: btn.dataset.estado }).then(function (nv) { S.lista = null; toast('Listo: quedó ' + btn.dataset.estado.toLowerCase() + '.', 'ok'); dibujarVer(nv); }).catch(function (er) { ocupado(bt, false); fallo(er); });
@@ -308,6 +317,38 @@
         ocupado(bt, true); api('borrar', { id: p.id, confirmado: true }).then(function () { S.lista = null; toast('Borrador borrado.', 'ok'); ir('#/presupuestos'); }).catch(function (er) { ocupado(bt, false); fallo(er); });
       });
     });
+  }
+
+  /** Muestra el presupuesto en el formato del PDF dentro de la app (sin ventanas nuevas, que el celular bloquea),
+   *  con un botón para imprimirlo o guardarlo como PDF. */
+  function abrirVistaPdf(id, btn) {
+    ocupado(btn, true, 'Armando…');
+    api('vistaPdf', { id: id }).then(function (r) {
+      ocupado(btn, false);
+      var capa = document.createElement('div');
+      capa.className = 'capa-pdf';
+      capa.innerHTML = '<div class="capa-barra"><button class="btn chico" data-cerrar>' + ICONO.atras + ' Cerrar</button>' +
+        '<span>' + (r.borrador ? 'Vista previa (borrador)' : 'Presupuesto') + '</span><button class="btn chico primario" data-imprimir>Imprimir / PDF</button></div>' +
+        '<div class="capa-hoja"><div class="escala"><iframe title="Presupuesto"></iframe></div></div>';
+      document.body.appendChild(capa);
+      document.body.classList.add('con-capa');
+      var fr = $('iframe', capa);
+      fr.srcdoc = r.html.replace('</head>', '<style>@media screen{body{background:#fff;padding:10mm 8mm}}</style></head>');
+      // La hoja mide A4 (794 px); en el celular se achica para que entre entera de ancho.
+      var ajustar = function () {
+        var alto = 1123; try { alto = Math.max(1123, fr.contentDocument.documentElement.scrollHeight + 20); } catch (e) { }
+        var sc = Math.min(1, ($('.capa-hoja', capa).clientWidth - 24) / 794);
+        fr.style.height = alto + 'px'; fr.style.transform = 'scale(' + sc + ')';
+        var es = $('.escala', capa); es.style.width = (794 * sc) + 'px'; es.style.height = (alto * sc) + 'px';
+      };
+      window.addEventListener('resize', ajustar);
+      fr.onload = function () {
+        ajustar();
+        try { fr.contentDocument.title = r.nombre.replace(/\.pdf$/, ''); } catch (e) { }
+      };
+      $('[data-cerrar]', capa).onclick = function () { window.removeEventListener('resize', ajustar); capa.remove(); document.body.classList.remove('con-capa'); };
+      $('[data-imprimir]', capa).onclick = function () { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { toast('No se pudo abrir la impresión.', 'error'); } };
+    }).catch(function (e) { ocupado(btn, false); fallo(e); });
   }
 
   function confirmarInline(html, textoSi, alConfirmar, neutro) {
@@ -753,7 +794,7 @@
       '<div class="tarjeta"><div class="botones"><button class="btn" id="guardarAlc"' + (ED.sucio ? '' : ' disabled') + '>Guardar cambios</button>' +
       '<button class="btn teal" id="emitir"' + (r.puedeEmitir ? '' : ' disabled') + '>Emitir</button></div>' +
       (r.puedeEmitir ? '' : '<p class="nota">Para emitir hay que resolver lo que está en naranja.</p>') + '<div id="confirmar"></div>' +
-      '<button class="btn texto" id="verPres" style="margin-top:6px">Ver el presupuesto</button></div>';
+      '<div class="botones"><button class="btn" id="vistaPdf4">Vista previa del PDF</button><button class="btn texto" id="verPres">Ver el presupuesto</button></div></div>';
     $$('[data-alc]', c).forEach(function (ch) {
       ch.addEventListener('change', function () {
         var b = ch.dataset.alc; ED.alcance[b] = ED.alcance[b] || { activo: false, texto: '' }; ED.alcance[b].activo = ch.checked;
@@ -765,13 +806,20 @@
     });
     $('#guardarAlc').onclick = function () { var b = this; ocupado(b, true, 'Guardando…'); guardarEnServidor().then(function () { toast('Guardado.', 'ok'); paso4(); }).catch(function (e) { ocupado(b, false); fallo(e); }); };
     $('#verPres').onclick = function () { ir('#/ver/' + encodeURIComponent(ED.id)); };
+    $('#vistaPdf4').onclick = function () {
+      var b = this;
+      if (ED.sucio) { ocupado(b, true, 'Guardando…'); return guardarEnServidor().then(function () { ocupado(b, false); abrirVistaPdf(ED.id, b); }).catch(function (e) { ocupado(b, false); fallo(e); }); }
+      abrirVistaPdf(ED.id, b);
+    };
     $('#emitir').onclick = function () {
       confirmarInline('¿Emitir <b>' + esc(ED.id) + '</b> por <b>' + plata(r.total, ED.p.moneda) + '</b> (' + esc(r.leyendaIva.replace(/^Total /, '')) + ')? Después ya no se edita: los cambios se hacen con una revisión.', 'Sí, emitir', function (bt) {
         ocupado(bt, true, 'Emitiendo…');
         var antes = ED.sucio ? guardarEnServidor() : Promise.resolve();
         antes.then(function () { return api('emitir', { id: ED.id, confirmado: true }); }).then(function (nv) {
           borrarLocal(); S.lista = null; var id = ED.id; ED = null;
-          toast('Emitido ' + id + '.', 'ok'); ir('#/ver/' + encodeURIComponent(nv.presupuesto.id));
+          if (nv.avisoPdf) toast(nv.avisoPdf, 'error');
+          else toast('Emitido ' + id + (nv.presupuesto.pdfUrl ? ': el PDF quedó guardado en Drive.' : '.'), 'ok');
+          ir('#/ver/' + encodeURIComponent(nv.presupuesto.id));
         }).catch(function (e) { ocupado(bt, false); fallo(e); });
       }, true);
     };
