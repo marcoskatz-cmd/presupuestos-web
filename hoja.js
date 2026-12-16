@@ -284,7 +284,7 @@ window.PresuHoja = function (P) {
   var fotoPendiente = null;
   function estadoActual(h) { h = h || H; return JSON.stringify({ hoja: h.hoja, nombre: h.nombre, rubro: h.rubro }); }
   function foto() { fotoPendiente = estadoActual(); }                     // al entrar a un campo
-  function tomarFoto() { if (fotoPendiente) { H.deshacer.push(fotoPendiente); H.rehacer = []; fotoPendiente = null; actualizarBotonesDeshacer(); } }
+  function tomarFoto() { if (fotoPendiente) { H.serie = (H.serie || 0) + 1; H.deshacer.push(fotoPendiente); H.rehacer = []; fotoPendiente = null; actualizarBotonesDeshacer(); } }
   function guardarFoto() { H.serie = (H.serie || 0) + 1; H.deshacer.push(estadoActual()); H.rehacer = []; if (H.deshacer.length > 200) H.deshacer.shift(); actualizarBotonesDeshacer(); }
   function restaurar(json) { var o = JSON.parse(json); H.hoja = o.hoja; H.nombre = o.nombre; H.rubro = o.rubro; cerrarEditor(true); pintarHoja(); cambio(true); }
   function deshacer() { if (!H.deshacer.length) return; H.serie = (H.serie || 0) + 1; H.rehacer.push(estadoActual()); restaurar(H.deshacer.pop()); toast('Deshecho.'); }
@@ -911,6 +911,8 @@ window.PresuHoja = function (P) {
         if (estadoActual(h) === enviado) {
           // Nada tipeado mientras tanto: la hoja pasa a ser la junta (lo suyo + lo nuevo de la base).
           h.hoja = r.hoja; h.guardada = limpio(r.hoja); h.base = r.base.hoja; enviado = estadoActual(h);
+          // Lo que había para deshacer estaba armado sobre la base vieja: volver a eso le devolvería valores viejos de la base.
+          h.deshacer = []; h.rehacer = []; h.serie = (h.serie || 0) + 1; if (H === h) actualizarBotonesDeshacer();
           if (H === h) { cerrarEditor(true); pintarHoja(); toast('Alguien cambió la base mientras tanto: lo tuyo quedó y lo nuevo de la base ya está en este escenario.', 'ok'); }
         } else {
           // Hay algo tipeado: se sigue con la base de antes y el próximo guardado vuelve a juntar.
@@ -1200,8 +1202,11 @@ window.PresuHoja = function (P) {
       var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [], costeoId: hoja.id, n: r.n, hojaId: hoja.id };
       yo.n = r.n - 1;
       c.mensajes.push(m);
-      if (r.escenarioNuevo) { escenarioDeClaude(m, r.escenarioNuevo, hoja); if (H === hoja) pintarChat(); return; }
+      if (H && H !== hoja && H.id === hoja.id) hoja = H;   // salió y volvió a la misma hoja: los cambios van a la que está abierta
+      var mismaFamilia = H && H !== hoja && H.famId === hoja.famId;
+      if (r.escenarioNuevo) { escenarioDeClaude(m, r.escenarioNuevo, hoja); if (H === hoja || mismaFamilia) pintarChat(); return; }
       if (H !== hoja) {
+        if (mismaFamilia) pintarChat();
         if (!m.cambios.length) return;
         m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(hoja.hoja, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
         hoja.sucio = true; if (hoja.estado !== 'conflicto') hoja.estado = 'pendiente';
@@ -1221,7 +1226,7 @@ window.PresuHoja = function (P) {
     }).catch(function (e) {
       c.enviando = false;
       c.mensajes.push({ rol: 'error', texto: (e && e.error) || 'No pude hablar con Claude.', pedido: texto });
-      if (H === hoja) pintarChat();
+      if (H && H.famId === hoja.famId) pintarChat();
     });
   }
 

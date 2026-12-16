@@ -518,7 +518,10 @@
         ED.items.forEach(function (f) {
           if (!f.costeoId) return;
           var vi = v.items.find(function (x) { return x.costeo && x.costeo.id === f.costeoId; });
-          if (vi && vi.costeo) { f.costeo = vi.costeo; f.costeo.costoArs = vi.costeo.costoActualArs == null ? null : vi.costeo.costoActualArs; }
+          if (vi && vi.costeo) {
+            f.costeo = vi.costeo; f.costeo.costoArs = vi.costeo.costoActualArs == null ? null : vi.costeo.costoActualArs;
+            f.costeo.costoActual = enMoneda(f.costeo.costoArs);   // en la moneda y el dólar del borrador, no los del servidor
+          }
         });
       }
       var revisar = sessionStorage.getItem('ir_a_paso'); sessionStorage.removeItem('ir_a_paso');
