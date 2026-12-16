@@ -122,8 +122,10 @@
     if (!S.ini) return;
     var h = location.hash.replace(/^#\//, '').split('/');
     window.scrollTo(0, 0);
+    $$('.capa-vinc').forEach(function (c) { c.remove(); });
     if (h[0] === 'costeo' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.hoja(decodeURIComponent(h[1])); }
     Hoja.salir();
+    if (h[0] !== 'nuevo' && h[0] !== 'editar') sessionStorage.removeItem(CLAVE_ITEM_COSTEO);
     if (h[0] === 'inicio' && puedeCargar()) { marcarTab('inicio'); return Hoja.inicio(); }
     if (h[0] === 'costeos' && puedeCargar()) { marcarTab('costeos'); return Hoja.costeos(h[1]); }
     if (h[0] === 'comparar' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.comparar(decodeURIComponent(h[1])); }
@@ -388,9 +390,39 @@
         tc: S.ini.parametros.TC_ACTUAL || '', k: S.ini.parametros.K_DEFAULT || 1.4, descuentoPct: 0, validezDias: S.ini.parametros.VALIDEZ_DIAS || 15, observaciones: '' }
     };
   }
-  function itemDesdeVer(f) {
-    return { fila: f.fila, titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: f.cantidad, precioUnitario: f.precioUnitario, costoUnitario: f.costoUnitario, sinCargo: f.sinCargo,
+  function itemDesdeVer(f, p) {
+    var it = { fila: f.fila, titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: f.cantidad, precioUnitario: f.precioUnitario, costoUnitario: f.costoUnitario, sinCargo: f.sinCargo,
       costeoId: f.costeo && !f.costeo.borrado ? f.costeo.id : '', kCosteo: f.kCosteo || null, costeo: f.costeo || null };
+    if (it.costeoId) {
+      it.costeo.costoArs = f.costeo.costoActualArs == null ? null : f.costeo.costoActualArs;
+      it.costoArsFijo = aPesos(f.costoUnitario, p.moneda, p.tc);
+    }
+    return it;
+  }
+  /** Importe en la moneda del presupuesto → pesos (null si falta el dólar). */
+  function aPesos(v, moneda, tc) {
+    var n = numInput(v); if (n == null) return null;
+    if (moneda !== 'USD') return n;
+    tc = numInput(tc); return tc > 0 ? n * tc : null;
+  }
+  /** Ítems del costeo de un borrador viejo: guardar el costo en pesos con la moneda y el dólar de antes del cambio. */
+  function fijarPesos(moneda, tc) {
+    ED.items.forEach(function (f) {
+      if (!f.costeoId || !f.costeo) return;
+      if (f.costoArsFijo === undefined) f.costoArsFijo = aPesos(f.costoUnitario, moneda, tc);
+      if (f.costeo.costoArs === undefined) f.costeo.costoArs = aPesos(f.costeo.costoActual, moneda, tc);
+    });
+  }
+  /** Con la moneda y el dólar de ahora: el costo y el precio de los ítems del costeo salen de su costo en pesos. */
+  function reconvertir() {
+    ED.items.forEach(function (f) {
+      if (!f.costeoId || !f.costeo) return;
+      f.costeo.costoActual = enMoneda(f.costeo.costoArs);
+      if (f.costoArsFijo == null) return;
+      var costo = enMoneda(f.costoArsFijo), k = numInput(f.kCosteo);
+      f.costoUnitario = costo == null ? null : redondear2(costo);
+      f.precioUnitario = costo == null ? null : k > 0 ? redondear2(costo * k) : f.precioUnitario;
+    });
   }
   function editorDesde(v) {
     var p = v.presupuesto;
@@ -398,7 +430,7 @@
       id: p.id, modificado: p.modificado, sucio: false, alcance: v.alcance || alcanceVacio(), abiertas: { datos: false, condiciones: false, items: true },
       p: { obra: p.obra, comitenteId: p.comitenteId, comitente: p.comitente, ubicacion: p.ubicacion, expediente: p.expediente, rubro: p.rubro, tipo: p.tipo, marco: p.marco,
         iva: p.iva, moneda: p.moneda, tc: p.tc || S.ini.parametros.TC_ACTUAL || '', k: p.k, descuentoPct: p.descuentoPct, validezDias: p.validezDias, observaciones: p.observaciones },
-      items: v.items.map(itemDesdeVer)
+      items: v.items.map(function (f) { return itemDesdeVer(f, p); })
     };
   }
   function guardarLocal() { if (ED) try { localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({ u: S.ini.usuario.mail, ed: ED, t: Date.now() })); } catch (e) { } }
@@ -407,22 +439,23 @@
   function tocar() { ED.sucio = true; ED.revision = null; guardarLocal(); refrescarEditor(); }
 
   /** El ítem que dejó "Hacer presupuesto" en la hoja de costeo: se suma al presupuesto abierto. */
-  function agregarItemPendiente() {
-    var x = null; try { x = JSON.parse(sessionStorage.getItem(CLAVE_ITEM_COSTEO) || 'null'); } catch (e) { x = null; }
+  function agregarItemPendiente(destino) {
+    var pend = null; try { pend = JSON.parse(sessionStorage.getItem(CLAVE_ITEM_COSTEO) || 'null'); } catch (e) { pend = null; }
     sessionStorage.removeItem(CLAVE_ITEM_COSTEO);
-    if (!x || !ED) return;
+    if (!pend || !ED || pend.destino !== destino || Date.now() - pend.t > 10 * 60000) return false;
+    var x = pend.item;
     ED.items.push(itemDeCosteo(x));
     if (!ED.p.rubro && x.rubro && S.ini.listas.RUBRO.indexOf(x.rubro) >= 0) ED.p.rubro = x.rubro;
     ED.sucio = true; ED.abiertas.items = true; ED.enfocar = ED.items.length - 1;
-    guardarLocal();
     toast('Sumé el ítem del costeo. Revisá la cantidad y guardá.', 'ok');
+    return true;
   }
   /** Ítem listo para el editor a partir del costeo (el costo viene en pesos: se pasa a la moneda del presupuesto). */
   function itemDeCosteo(x) {
     var costo = enMoneda(x.costoArs);
     return { fila: 'Ítem', titulo: x.titulo, itemTipoId: x.itemTipoId, unidad: x.unidad, cantidad: x.cantidad, sinCargo: false,
-      costoUnitario: costo == null ? null : redondear2(costo), precioUnitario: costo == null ? null : redondear2(costo * x.kCosteo),
-      costeoId: x.costeoId, kCosteo: x.kCosteo, costeo: { id: x.costeoId, nombre: x.nombre, escenario: x.escenario, borrado: false, costoActual: costo } };
+      costoUnitario: costo == null ? null : redondear2(costo), precioUnitario: costo == null ? null : redondear2(costo * x.kCosteo), costoArsFijo: x.costoArs,
+      costeoId: x.costeoId, kCosteo: x.kCosteo, costeo: { id: x.costeoId, nombre: x.nombre, escenario: x.escenario, borrado: false, costoActual: costo, costoArs: x.costoArs } };
   }
   function enMoneda(costoArs) {
     if (costoArs == null) return null;
@@ -442,11 +475,14 @@
         (previo.ed.id ? ' (' + esc(previo.ed.id) + ')' : '') + ' — ' + previo.ed.items.length + ' renglones, sin guardar en el sistema.</p>' +
         (modo === 'costeo' ? '<p class="nota">El ítem del costeo va a donde elijas.</p>' : '') +
         '<div class="botones"><button class="btn primario" id="seguir">Seguir con ese</button><button class="btn" id="descartar">Empezar otro</button></div></div></section>';
-      $('#seguir').onclick = function () { ED = previo.ed; agregarItemPendiente(); dibujarEditor(); };
-      $('#descartar').onclick = function () { borrarLocal(); ED = editorNuevo(); agregarItemPendiente(); dibujarEditor(); };
+      var pendiente = modo === 'costeo' ? sessionStorage.getItem(CLAVE_ITEM_COSTEO) : null;
+      if (modo === 'costeo') sessionStorage.removeItem(CLAVE_ITEM_COSTEO);   // queda guardado en esta pantalla, no en la pestaña
+      var conPendiente = function () { if (pendiente) sessionStorage.setItem(CLAVE_ITEM_COSTEO, pendiente); if (agregarItemPendiente('')) guardarLocal(); dibujarEditor(); };
+      $('#seguir').onclick = function () { ED = previo.ed; conPendiente(); };
+      $('#descartar').onclick = function () { borrarLocal(); ED = editorNuevo(); conPendiente(); };
       return;
     }
-    ED = editorNuevo(); agregarItemPendiente(); dibujarEditor();
+    ED = editorNuevo(); if (modo === 'costeo' && agregarItemPendiente('')) guardarLocal(); dibujarEditor();
   }
 
   /** Primera pantalla de "Nuevo": desde el pliego de la obra o en blanco (+ los pliegos ya leídos que todavía no se usaron). */
@@ -475,12 +511,18 @@
     cargando('Abriendo ' + id + '…');
     api('ver', { id: id }).then(function (v) {
       if (!v.presupuesto.puedeEditar) { sessionStorage.removeItem(CLAVE_ITEM_COSTEO); toast('Este presupuesto no se puede editar.', 'error'); return ir('#/ver/' + encodeURIComponent(id)); }
+      if (location.hash !== '#/editar/' + encodeURIComponent(id)) return;   // ya se fue a otra pantalla
       ED = (previo && previo.ed && previo.ed.id === id && previo.ed.sucio && previo.ed.modificado === v.presupuesto.modificado) ? previo.ed : editorDesde(v);
       var revisar = sessionStorage.getItem('ir_a_paso'); sessionStorage.removeItem('ir_a_paso');
-      agregarItemPendiente();
+      if (agregarItemPendiente(id)) {
+        // Si en el celular hay otro presupuesto a medio armar, no se pisa: el ítem se guarda directo en este.
+        var otro = previo && previo.ed && previo.ed.sucio && previo.ed.id !== id;
+        if (!otro) guardarLocal();
+        else { dibujarEditor(); return guardarEnServidor().then(function () { toast('Sumé el ítem del costeo y lo guardé en ' + id + '.', 'ok'); dibujarEditor(); correrRevision(false); }).catch(function (e) { fallo(e); }); }
+      }
       dibujarEditor();
       if (!ED.sucio) correrRevision(!!revisar);
-    }).catch(function (e) { fallo(e); ir('#/presupuestos'); });
+    }).catch(function (e) { sessionStorage.removeItem(CLAVE_ITEM_COSTEO); fallo(e); ir('#/presupuestos'); });
   }
 
   function resumenSeccion(s) {
@@ -587,7 +629,12 @@
   }
   function enlazarCampos(cont) {
     $$('[data-p]', cont).forEach(function (el) {
-      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () { ED.p[el.dataset.p] = el.value; tocar(); });
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () {
+        if (el.dataset.p === 'tc') fijarPesos(ED.p.moneda, ED.p.tc);
+        ED.p[el.dataset.p] = el.value;
+        if (el.dataset.p === 'tc' && ED.items.some(function (f) { return f.costeoId; })) { reconvertir(); dibujarRenglones(); }
+        tocar();
+      });
     });
   }
 
@@ -680,13 +727,15 @@
     $$('[data-op]', c).forEach(function (b) {
       b.addEventListener('click', function () {
         var antes = p.moneda;
+        if (b.dataset.op === 'moneda') fijarPesos(p.moneda, p.tc);
         p[b.dataset.op] = b.dataset.v;
         $$('[data-op="' + b.dataset.op + '"]', c).forEach(function (x) { x.classList.toggle('sel', x === b); });
         if (b.dataset.op === 'moneda') {
           $('#filaTc').hidden = p.moneda !== 'USD';
-          if (antes !== p.moneda && ED.items.some(function (f) { return f.costeoId; })) toast('Cambiaste la moneda: los ítems del costeo muestran el costo convertido; tocá "Actualizar precio" en cada uno.', 'error');
-          var tc = numInput(p.tc);
-          ED.items.forEach(function (f) { if (!f.costeoId || !f.costeo || f.costeo.costoActual == null || antes === p.moneda) return; f.costeo.costoActual = p.moneda === 'USD' ? (tc > 0 ? f.costeo.costoActual / tc : null) : f.costeo.costoActual * (tc || 0); });
+          if (antes !== p.moneda && ED.items.some(function (f) { return f.costeoId; })) {
+            reconvertir();
+            toast(p.moneda === 'USD' && !(numInput(p.tc) > 0) ? 'Poné el dólar: los ítems del costeo se pasan a US$ con él.' : 'Los ítems del costeo se pasaron a ' + (p.moneda === 'USD' ? 'dólares' : 'pesos') + '. Los demás precios cargados a mano revisalos vos.');
+          }
           tocar(); dibujarRenglones(); return;
         }
         tocar();
@@ -727,7 +776,7 @@
   function costeoCambiado(f) {
     if (!f.costeoId || !f.costeo || f.costeo.borrado || f.costeo.costoActual == null) return null;
     var antes = numInput(f.costoUnitario), umbral = ED.p.moneda === 'USD' ? 0.01 : 1;
-    return antes == null || Math.abs(f.costeo.costoActual - antes) >= umbral ? f.costeo.costoActual : null;
+    return antes != null && Math.abs(f.costeo.costoActual - antes) >= umbral ? f.costeo.costoActual : null;
   }
 
   function bloqueVinculo(f) {
@@ -829,8 +878,9 @@
     var act = $('[data-actualizar]', r);
     if (act) act.onclick = function () {
       var nuevo = costeoCambiado(f), k = numInput(f.kCosteo); if (nuevo == null) return;
-      f.costoUnitario = redondear2(nuevo);
-      if (k > 0) f.precioUnitario = redondear2(nuevo * k);
+      if (!(k > 0)) return toast('Poné un k mayor que cero.', 'error');
+      f.costoUnitario = redondear2(nuevo); f.costoArsFijo = f.costeo.costoArs;
+      f.precioUnitario = redondear2(nuevo * k);
       tocar(); dibujarRenglones(); toast('Precio actualizado con el costo de hoy.', 'ok');
     };
     var des = $('[data-desvincular]', r);
@@ -914,10 +964,12 @@
   }
 
   function guardarEnServidor() {
+    var idAntes = ED.id || '';
     return api('guardar', payloadGuardar()).then(function (v) {
       var abiertas = ED.abiertas;
       ED = editorDesde(v); ED.abiertas = abiertas;
-      borrarLocal(); S.lista = null; cacheUltimos = {};
+      var loc = leerLocal(); if (!loc || !loc.ed || (loc.ed.id || '') === idAntes) borrarLocal();
+      S.lista = null; cacheUltimos = {};
       if (location.hash.indexOf('#/editar/') !== 0) history.replaceState(null, '', '#/editar/' + encodeURIComponent(ED.id));
       titulo(ED.id);
       return v;
@@ -953,7 +1005,7 @@
     if (!ED || !ED.id) return Promise.resolve(null);
     var id = ED.id;
     return api('revisar', { id: id }).then(function (r) {
-      if (!ED || ED.id !== id || ED.sucio) return r;
+      if (!ED || ED.id !== id || ED.sucio) return null;
       ED.revision = r; pintarRevision();
       if (mostrar) $('#revisionEd').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return r;
@@ -999,9 +1051,11 @@
   // ---------- costeo → ítem ----------
   /** "+ Desde un costeo" en el editor: elegir la hoja, después el k y la cantidad. */
   function elegirCosteoParaItem(btn) {
+    var ed = ED;
     ocupado(btn, true, 'Buscando…');
     api('costeos', {}).then(function (lista) {
       ocupado(btn, false);
+      if (ED !== ed) return;
       if (!lista.length) return toast('Todavía no hay hojas de costeo. Armá una en Costeos.', 'error');
       var capa = abrirCapaVinc('Elegí la hoja de costeo',
         '<input class="busca-vinc" placeholder="Buscar por nombre o rubro…" autocomplete="off"><div class="lista-vinc"></div>');
@@ -1018,8 +1072,10 @@
         var b = e.target.closest('[data-c]'); if (!b) return;
         ocupado(b, true, 'Abriendo…');
         api('costeoParaPresupuesto', { id: b.dataset.c }).then(function (v) {
+          if (!document.body.contains(capa) || ED !== ed) return;   // la cerró o se fue a otro presupuesto
           capa.remove();
           panelVincular(v, {}, function (r) {
+            if (ED !== ed) return;
             ED.items.push(itemDeCosteo(r.item));
             if (!ED.p.rubro && r.item.rubro && S.ini.listas.RUBRO.indexOf(r.item.rubro) >= 0) ED.p.rubro = r.item.rubro;
             tocar(); dibujarRenglones(ED.items.length - 1);
@@ -1092,7 +1148,7 @@
   /** "Hacer presupuesto" desde la hoja de costeo (hoja.js): deja el ítem y abre el presupuesto. */
   function hacerPresupuestoDesde(v, aviso_) {
     panelVincular(v, { destinos: true, aviso: aviso_ }, function (r) {
-      sessionStorage.setItem(CLAVE_ITEM_COSTEO, JSON.stringify(r.item));
+      sessionStorage.setItem(CLAVE_ITEM_COSTEO, JSON.stringify({ item: r.item, destino: r.destino, t: Date.now() }));
       ir(r.destino ? '#/editar/' + encodeURIComponent(r.destino) : '#/nuevo/costeo');
     });
   }
