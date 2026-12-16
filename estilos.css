@@ -273,3 +273,4 @@ details.tarjeta summary { cursor: pointer; padding: 2px 0; }
 .pl-costeo .costeado { display: inline-flex; align-items: center; gap: 4px; color: #0a6b5f; font-size: .88rem; margin-right: auto; }
 .pl-costeo .costeado .i { width: 16px; height: 16px; }
 .pl-costeo .btn .i { width: 16px; height: 16px; }
+.pl-costeo .sin-terminar { color: var(--ambar-texto); font-size: .88rem; margin-right: auto; }

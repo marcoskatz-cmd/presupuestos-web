@@ -1112,7 +1112,7 @@
         return '<button type="button" data-kv="' + x.k + '" class="' + (x.k === kSel ? 'sel' : '') + '"><small>k ' + fmt(x.k, 2) + '</small><b>' + plata(x.porUnidad) + '</b></button>';
       }).join('') + '<label class="k-otro"><small>Otro k</small><input data-kotro inputmode="decimal" placeholder="1,45"></label></div></div>' +
       '<label class="campo"><span>Cantidad (' + esc(u) + ')</span><input data-cant inputmode="decimal" placeholder="La de la obra" value="' + (v.cantidadPliego ? esc(String(v.cantidadPliego).replace('.', ',')) : '') + '"></label>' +
-      (v.cantidadPliego ? '<p class="nota" style="margin-top:-6px">Es la cantidad del pliego.</p>' : '') +
+      (v.cantidadPliego ? '<p class="nota" style="margin-top:-6px">Es la cantidad del pliego.</p>' : v.pliegoDice ? '<p class="nota" style="margin-top:-6px">' + ICONO.alerta + ' El pliego dice <b>' + esc(v.pliegoDice) + '</b>: convertila a ' + esc(u) + '.</p>' : '') +
       (v.prodMes ? '<button type="button" class="btn chico" data-mes>Un mes de producción: ' + fmt(v.prodMes) + ' ' + esc(u) + '</button>' : '') +
       '<label class="campo"><span>Tipo de ítem</span><select data-tipo>' + tipos.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === v.tipoSugerido ? ' selected' : '') + '>' + esc(t.nombre) + '</option>'; }).join('') + '</select></label>' +
       '<label class="campo"><span>Descripción para el comitente</span><textarea data-desc rows="2">' + esc(v.nombre) + '</textarea></label>' +
@@ -1300,7 +1300,7 @@
       var cab = '';
       if (it.seccion && it.seccion !== seccion) { seccion = it.seccion; cab = '<div class="pl-seccion">' + esc(it.seccion) + '</div>'; }
       var t = tipoItem(it.itemTipoId), co = (pl.costeos || {})[i];
-      var costeo = '<div class="pl-costeo">' + (co ? '<span class="costeado">' + ICONO.ok + ' Costeado: <b>' + plata(co.porUnidad) + '/' + esc(co.unidad) + '</b>' + (co.escenario ? ' <small>(' + esc(co.escenario) + ')</small>' : '') + '</span>' +
+      var costeo = '<div class="pl-costeo">' + (co ? (co.porUnidad > 0 ? '<span class="costeado">' + ICONO.ok + ' Costeado: <b>' + plata(co.porUnidad) + '/' + esc(co.unidad) + '</b>' + (co.escenario ? ' <small>(' + esc(co.escenario) + ')</small>' : '') + '</span>' : '<span class="sin-terminar">Hoja sin terminar</span>') +
         '<button type="button" class="btn chico" data-costear="' + i + '">Abrir la hoja</button>' : '<button type="button" class="btn chico" data-costear="' + i + '">' + ICONO.hoja + ' Costear</button>') + '</div>';
       return cab + '<div class="pl-bloque"><label class="pl-item' + (it.paraRevisar ? ' revisar' : '') + '"><input type="checkbox" data-it="' + i + '"' + (it.enPlanilla !== false || !it.paraRevisar ? ' checked' : '') + '>' +
         '<span><b>' + (it.numero ? esc(it.numero) + ' · ' : '') + esc(it.descripcion) + '</b>' +
@@ -1367,7 +1367,7 @@
     items.forEach(function (it) {
       if (it.seccion && it.seccion !== seccion) { seccion = it.seccion; ED.items.push({ fila: 'Sección', titulo: it.seccion }); }
       var t = tipoItem(it.itemTipoId), unidadIt = t && t.unidad ? t.unidad : it.unidad, cant = it.cantidad != null ? String(it.cantidad) : '';
-      if (it.costeo) {
+      if (it.costeo && it.costeo.porUnidad > 0 && unidadIgual(it.costeo.unidad, unidadIt)) {
         var nuevo = itemDeCosteo({ titulo: it.descripcion, itemTipoId: it.itemTipoId, unidad: unidadIt, cantidad: cant, costoArs: it.costeo.porUnidad,
           kCosteo: numInput(S.ini.parametros.K_DEFAULT) || 1.4, costeoId: it.costeo.id, nombre: it.costeo.nombre, escenario: it.costeo.escenario });
         return ED.items.push(nuevo);
@@ -1380,9 +1380,16 @@
       b.activo = true; b.texto = (b.texto ? b.texto + '\n' : '') + '• ' + c.texto;
     });
     ED.sucio = true; guardarLocal();
-    var nCost = items.filter(function (it) { return it.costeo; }).length;
-    toast(nCost ? 'Listo: ' + nCost + (nCost === 1 ? ' ítem trae' : ' ítems traen') + ' el precio de su costeo (k ' + fmt(numInput(S.ini.parametros.K_DEFAULT) || 1.4, 2) + '). Poné los demás.' : 'Listo: revisá los datos y poné los precios.', 'ok');
+    var nCost = ED.items.filter(function (f) { return f.costeoId; }).length;
+    var otraU = items.filter(function (it) { var t = tipoItem(it.itemTipoId); return it.costeo && it.costeo.porUnidad > 0 && !unidadIgual(it.costeo.unidad, t && t.unidad ? t.unidad : it.unidad); }).length;
+    toast((nCost ? 'Listo: ' + nCost + (nCost === 1 ? ' ítem trae' : ' ítems traen') + ' el precio de su costeo (k ' + fmt(numInput(S.ini.parametros.K_DEFAULT) || 1.4, 2) + '). Poné los demás.' : 'Listo: revisá los datos y poné los precios.') +
+      (otraU ? ' ' + otraU + (otraU === 1 ? ' ítem costeado en otra unidad entró' : ' ítems costeados en otra unidad entraron') + ' sin precio: sumalo con "Desde un costeo" y convertí la cantidad.' : ''), otraU ? 'error' : 'ok');
     location.hash = '#/nuevo/seguir';
+  }
+
+  function unidadIgual(a, b) {
+    var n = function (u) { u = String(u || '').toLowerCase().replace(/\s/g, '').replace('m2', 'm²').replace('m3', 'm³'); return u === 'gl' ? 'u' : u; };
+    return n(a) === n(b);
   }
 
   /** "Costear" un ítem del pliego: si ya tiene hoja la abre; si no, pregunta de dónde parte (plantilla, otro costeo o en blanco). */
@@ -1400,7 +1407,7 @@
     var capa = abrirCapaVinc('Costear el ítem ' + (it.numero || i + 1),
       '<p class="vinc-nombre"><b>' + esc(it.descripcion) + '</b><br><small>' + (it.cantidad != null ? fmt(it.cantidad) + ' ' : 'Sin cantidad ') + esc(it.unidad || '') + '</small></p>' +
       '<div class="campo"><span>¿De dónde parte la hoja?</span></div><div data-origenes><div class="spinner"></div></div>' +
-      '<button type="button" class="btn" data-blanco style="width:100%">En blanco (por ' + esc(it.unidad || 't') + ')</button>');
+      '<button type="button" class="btn" data-blanco style="width:100%">En blanco' + (it.unidadPliego || it.unidad ? ' (por ' + esc(it.unidadPliego || it.unidad) + ')' : '') + '</button>');
     $('[data-blanco]', capa).onclick = function () { abrir({ desde: 'blanco' }, this); };
     Promise.all([api('costeos', { plantillas: true }), api('costeos', {})]).then(function (r) {
       var caja = $('[data-origenes]', capa); if (!caja) return;

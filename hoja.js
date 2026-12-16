@@ -1330,14 +1330,14 @@ window.PresuHoja = function (P) {
   }
 
   // ---------- del pliego ----------
-  function unidadComun(u) { return String(u || '').toLowerCase().replace(/\s/g, '').replace('m2', 'm²').replace('m3', 'm³'); }
+  function unidadComun(u) { u = String(u || '').toLowerCase().replace(/\s/g, '').replace('m2', 'm²').replace('m3', 'm³'); return u === 'gl' ? 'u' : u; }
   /** Si la hoja salió de un ítem del pliego: de dónde, y lo que cuesta toda la obra (cantidad del pliego × costo directo). */
   function pintarDePliego() {
     var c = $('#dePliego'); if (!c || !H) return;
     var pl = H.costeo.pliego, it = pl && pl.item;
     if (!it) { c.innerHTML = ''; return; }
     var u = unidad(), mismo = unidadComun(it.unidad) === unidadComun(u), t = H.res.total.porUnidad;
-    c.innerHTML = '<div class="de-pliego">' + ICONO.pdf + '<div><span>Del pliego <button type="button" class="btn texto" data-irpliego>' + esc(pl.nombre || 'leído') + '</button> · ítem ' + esc(it.numero || it.i + 1) +
+    c.innerHTML = '<div class="de-pliego">' + ICONO.pdf + '<div><span>Del pliego ' + (pl.id ? '<button type="button" class="btn texto" data-irpliego>' + esc(pl.nombre || 'leído') + '</button>' : '(lo subió otra persona)') + ' · ítem ' + esc(it.numero || it.i + 1) +
       (it.cantidad > 0 ? ': <b>' + F(it.cantidad) + ' ' + esc(it.unidad) + '</b>' : ' (el pliego no dice la cantidad)') + '</span>' +
       (it.cantidad > 0 && mismo && t > 0 ? '<small>Toda la obra: ' + F(it.cantidad) + ' ' + esc(u) + ' × ' + pesos(t) + ' = <b>' + pesos(it.cantidad * t) + '</b> de costo directo</small>' : '') +
       (it.unidad && !mismo ? '<div class="aviso ambar">' + ICONO.alerta + '<div>El pliego lo pide en <b>' + esc(it.unidad) + '</b> y esta hoja calcula por <b>' + esc(u) + '</b>. Revisá la unidad en Datos de la obra o convertí la cantidad al presupuestar.</div></div>' : '') +
