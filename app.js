@@ -1400,10 +1400,20 @@
         document.querySelectorAll('.capa-vinc').forEach(function (x) { x.parentNode.removeChild(x); });
         S.costeos = null;
         if (c.creado) toast('Hoja armada para el ítem ' + (it.numero || i + 1) + (payload.desde === 'costeo' ? '. Ajustala a este pliego' : '. Cargá los renglones') + ': el costo vuelve solo al pliego.', 'ok');
+        else if (payload.desde !== 'abrir') toast('Ese ítem ya tenía hoja (la armaron recién): te abrimos esa.', 'ok');
         ir('#/costeo/' + encodeURIComponent(c.costeo.id));
-      }).catch(function (e) { ocupado(b, false); fallo(e); });
+      }).catch(function (e) {
+        ocupado(b, false);
+        if (payload.desde !== 'abrir' || !/ya no tiene hoja/.test(e && e.error || '')) return fallo(e);
+        // La hoja la borró alguien mientras esta pantalla estaba abierta: el ítem vuelve a "Costear" y se pregunta de dónde parte.
+        delete (pl.costeos || {})[i];
+        var caja = b.closest('.pl-costeo');
+        if (caja) { caja.innerHTML = '<button type="button" class="btn chico" data-costear="' + i + '">' + ICONO.hoja + ' Costear</button>'; caja.firstChild.onclick = function () { costearItem(pl, i, this); }; }
+        toast(e.error, 'error');
+        costearItem(pl, i, caja ? caja.firstChild : b);
+      });
     };
-    if ((pl.costeos || {})[i]) return abrir({ desde: 'blanco' }, btn);
+    if ((pl.costeos || {})[i]) return abrir({ desde: 'abrir' }, btn);
     var capa = abrirCapaVinc('Costear el ítem ' + (it.numero || i + 1),
       '<p class="vinc-nombre"><b>' + esc(it.descripcion) + '</b><br><small>' + (it.cantidad != null ? fmt(it.cantidad) + ' ' : 'Sin cantidad ') + esc(it.unidad || '') + '</small></p>' +
       '<div class="campo"><span>¿De dónde parte la hoja?</span></div><div data-origenes><div class="spinner"></div></div>' +
