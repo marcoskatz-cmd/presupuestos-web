@@ -40,7 +40,9 @@ window.PresuHoja = function (P) {
     cerrar: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     agarre: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>',
     chispa: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
-    enviar: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg>'
+    enviar: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
+    comparar: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>',
+    rama: '<svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-11 6"/></svg>'
   };
   // Mientras se arrastra un renglón con el dedo, la página no se mueve (salvo el autodesplazamiento).
   document.addEventListener('touchmove', function (e) { if (document.body.classList.contains('arrastrando') && e.cancelable) e.preventDefault(); }, { passive: false });
@@ -126,7 +128,8 @@ window.PresuHoja = function (P) {
   function cardCosteo(c) {
     return '<button class="card-pres" data-costeo="' + esc(c.id) + '"><div class="l1"><span class="obra">' + esc(c.nombre) + '</span>' +
       '<span class="total importe">' + pesos(c.porUnidad) + '<small>/' + esc(c.unidad) + '</small></span></div>' +
-      '<div class="l3"><span>' + (c.rubro ? esc(c.rubro) + ' · ' : '') + esc(c.modificadoPorNombre || c.autorNombre) + ' · ' + fecha(c.modificadoEn) + '</span>' +
+      '<div class="l3"><span>' + (c.rubro ? esc(c.rubro) + ' · ' : '') + esc(c.modificadoPorNombre || c.autorNombre) + ' · ' + fecha(c.modificadoEn) +
+      (c.escenarios ? '<br><span class="chip-esc">' + ICO.rama + ' ' + c.escenarios + (c.escenarios === 1 ? ' escenario' : ' escenarios') + (c.elegido ? ' · vale: ' + esc(c.elegido) : '') + '</span>' : '') + '</span>' +
       '<span>' + (c.porM2 != null && c.unidad === 't' ? pesos(c.porM2) + '/m²' : '') + '</span></div></button>';
   }
   function cardPresChica(p) {
@@ -194,6 +197,7 @@ window.PresuHoja = function (P) {
   // ======================= LA HOJA =======================
   var H = null;          // hoja abierta
   var CLAVE = function (id) { return 'costeo-pendiente-' + id; };
+  var CHATS = {};        // charla con Claude por hoja base (la comparten sus escenarios)
   var DATOS = [
     ['espesorCm', 'Espesor (cm)'], ['anchoM', 'Ancho (m)'], ['densidad', 'Densidad (t/m³)'],
     ['prodDia', 'Producción por día'], ['prodMes', 'Producción por mes'], ['diasPagos', 'Días que se pagan por mes'],
@@ -212,9 +216,11 @@ window.PresuHoja = function (P) {
   function abrirConDatos(c) {
     var id = c.costeo.id;
     if (location.hash !== '#/costeo/' + encodeURIComponent(id)) history.pushState(null, '', '#/costeo/' + encodeURIComponent(id));
-    H = { id: id, costeo: c.costeo, hoja: c.hoja, modificado: c.costeo.modificado, nombre: c.costeo.nombre, rubro: c.costeo.rubro,
+    var esEsc = !!c.costeo.escenarioDe, famId = c.costeo.escenarioDe || id;
+    H = { id: id, costeo: c.costeo, hoja: c.hoja, modificado: c.costeo.modificado, nombre: esEsc ? c.costeo.nombreEscenario : c.costeo.nombre, rubro: c.costeo.rubro,
       sucio: false, guardando: false, estado: 'guardado', deshacer: [], rehacer: [], datosAbiertos: !c.hoja.renglones.length, vista: 'unidad',
-      desglose: false, editando: null, conflictoPendiente: null, chat: null };
+      desglose: false, editando: null, conflictoPendiente: null, chat: CHATS[famId] || null,
+      esEscenario: esEsc, famId: famId, familia: c.familia || [], base: c.base ? c.base.hoja : null };
     // ¿Quedaron cambios en este celular sin mandar?
     var pend = null; try { pend = JSON.parse(localStorage.getItem(CLAVE(id)) || 'null'); } catch (e) { pend = null; }
     if (pend && pend.hoja) {
@@ -238,16 +244,18 @@ window.PresuHoja = function (P) {
 
   function pintarHoja() {
     calcular();
-    titulo(H.nombre);
+    tituloHoja();
     document.body.classList.add('con-barra-res');
     $('#vista').innerHTML = '<section class="pagina hoja">' +
       '<div class="hoja-cab"><button class="volver" data-volver>' + ICONO.atras + ' Costeos</button><span class="estado-guardado" id="estadoGuardado"></span>' +
       '<span class="hoja-acc"><button class="barra-btn" id="btnDeshacer" aria-label="Deshacer">' + ICO.deshacer + '</button><button class="barra-btn" id="btnRehacer" aria-label="Rehacer">' + ICO.rehacer + '</button>' +
       '<button class="barra-btn" id="btnMenu" aria-label="Más opciones">' + ICO.puntos + '</button></span></div>' +
       '<div id="avisoHoja"></div>' +
-      '<input class="nombre-hoja" id="nombreHoja" value="' + esc(H.nombre) + '" aria-label="Nombre de la hoja" maxlength="120">' +
-      '<div class="sub-hoja"><select id="rubroHoja" class="chip-sel"><option value="">Sin rubro</option>' + S.ini.listas.RUBRO.map(function (r) { return '<option' + (r === H.rubro ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
-      '<span class="nota">' + (H.costeo.esPlantilla ? 'Plantilla · ' : '') + 'de ' + esc(H.costeo.autorNombre) + '</span></div>' +
+      (H.esEscenario ? '<div class="esc-de">' + ICO.rama + ' Escenario de <button type="button" class="btn texto" data-irbase>' + esc(H.costeo.nombre) + '</button></div>' : '') +
+      '<input class="nombre-hoja" id="nombreHoja" value="' + esc(H.nombre) + '" aria-label="' + (H.esEscenario ? 'Nombre del escenario' : 'Nombre de la hoja') + '" maxlength="' + (H.esEscenario ? 60 : 120) + '">' +
+      (H.esEscenario ? '' : '<div class="sub-hoja"><select id="rubroHoja" class="chip-sel"><option value="">Sin rubro</option>' + S.ini.listas.RUBRO.map(function (r) { return '<option' + (r === H.rubro ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
+      '<span class="nota">' + (H.costeo.esPlantilla ? 'Plantilla · ' : '') + 'de ' + esc(H.costeo.autorNombre) + '</span></div>') +
+      '<div id="escenarios"></div>' +
       '<div id="menuHoja"></div>' +
       '<div class="tarjeta datos-obra" id="datosObra"></div>' +
       '<div id="rubros"></div>' +
@@ -255,8 +263,9 @@ window.PresuHoja = function (P) {
       '</section>';
     var barra = document.getElementById('barraRes');
     if (!barra) { barra = document.createElement('div'); barra.id = 'barraRes'; barra.className = 'barra-res'; document.body.appendChild(barra); }
-    pintarDatos(); pintarRubros(); pintarBarra(); pintarEstado(); pintarAvisoHoja();
+    pintarDatos(); pintarRubros(); pintarBarra(); pintarEstado(); pintarAvisoHoja(); pintarEscenarios();
     botonClaude();
+    if ($('[data-irbase]')) $('[data-irbase]').onclick = function () { irA(H.famId); };
     if (H.chat && H.chat.abierto && !document.getElementById('chatPanel')) abrirChat();
     $('[data-volver]').onclick = function () { ir('#/costeos'); };
     $('#btnDeshacer').onclick = deshacer;
@@ -265,8 +274,8 @@ window.PresuHoja = function (P) {
     $('#agregarRubro').onclick = agregarRubro;
     var nom = $('#nombreHoja');
     nom.addEventListener('focus', foto);
-    nom.addEventListener('input', function () { tomarFoto(); H.nombre = nom.value; titulo(nom.value || 'Hoja de costeo'); cambio(); });
-    $('#rubroHoja').onchange = function () { guardarFoto(); H.rubro = this.value; cambio(true); };
+    nom.addEventListener('input', function () { tomarFoto(); H.nombre = nom.value; tituloHoja(); var t = $('.esc-tab.activo .esc-n'); if (t && H.esEscenario) t.textContent = nom.value; cambio(); });
+    if ($('#rubroHoja')) $('#rubroHoja').onchange = function () { guardarFoto(); H.rubro = this.value; cambio(true); };
     actualizarBotonesDeshacer();
   }
 
@@ -343,6 +352,7 @@ window.PresuHoja = function (P) {
     var avisosPor = {};
     (H.res.avisos || []).forEach(function (a) { (avisosPor[a.renglonId] = avisosPor[a.renglonId] || []).push(a); });
     var resaltar = H.resaltarVarios || {};
+    var dif = difBase();
     caja.innerHTML = rubros.map(function (rb, ir_) {
       var sub = (H.res.rubros || []).find(function (x) { return x.rubro === rb; });
       var filas = H.hoja.renglones.filter(function (r) { return r.rubro === rb; });
@@ -355,10 +365,11 @@ window.PresuHoja = function (P) {
           var otros = av.filter(function (a) { return a.tipo !== 'supuesto' && a.tipo !== 'viejo' && !(a.tipo === 'vacio' && !x.error); });
           return '<div class="rg-fila" data-fila="' + esc(r.id) + '"><div class="rg-atras"><button type="button" class="rg-a-dup" data-dup="' + esc(r.id) + '" tabindex="-1">' + ICO.copiar + 'Duplicar</button>' +
             '<button type="button" class="rg-a-sac" data-sac="' + esc(r.id) + '" tabindex="-1">' + ICONO.tacho + 'Sacar</button></div>' +
-            '<div class="rg' + (x.error ? ' con-error' : '') + (H.resaltar === r.id || resaltar[r.id] ? ' resaltado' : '') + '" data-rg="' + esc(r.id) + '" role="button" tabindex="0" aria-label="' + esc((r.concepto || 'Renglón sin nombre') + ': tocá para editar') + '">' +
+            '<div class="rg' + (x.error ? ' con-error' : '') + (dif && dif.renglones[r.id] ? ' esc-cambiado' : '') + (H.resaltar === r.id || resaltar[r.id] ? ' resaltado' : '') + '" data-rg="' + esc(r.id) + '" role="button" tabindex="0" aria-label="' + esc((r.concepto || 'Renglón sin nombre') + ': tocá para editar') + '">' +
             '<span class="rg-agarre" data-agarre aria-label="Arrastrar para mover" title="Arrastrar para mover">' + ICO.agarre + '</span>' +
             '<span class="rg-txt"><b>' + esc(r.concepto || 'Renglón sin nombre') + '</b>' +
             (supuesto ? ' <span class="badge-supuesto">supuesto</span>' : '') + (viejo ? ' <span class="badge-vieja">' + ICO.reloj + ' viejo</span>' : '') +
+            (dif && dif.renglones[r.id] ? ' <span class="badge-esc">' + (dif.renglones[r.id] === 'nuevo' ? 'nuevo acá' : 'cambiado acá') + '</span>' : '') +
             '<small>' + esc(x.error ? '' : x.cuenta) + '</small></span><span class="rg-num"><b>' + (x.error ? '—' : pesos(x.porUnidad)) + '</b><small>' + (x.error ? '' : F(x.incidencia, 1) + ' %') + '</small></span>' +
             '<button type="button" class="rg-rapido" data-sac="' + esc(r.id) + '" aria-label="Sacar ' + esc(r.concepto || 'renglón') + '" title="Sacar">' + ICONO.tacho + '</button></div>' +
             otros.map(function (a) { return '<div class="aviso ' + (a.tipo === 'vacio' ? 'error' : 'ambar') + ' aviso-rg">' + ICONO.alerta + '<div>' + esc(a.texto) + '</div></div>'; }).join('') + '</div>';
@@ -624,6 +635,7 @@ window.PresuHoja = function (P) {
       '<label class="campo"><span>Nota <span class="opc">(opcional)</span></span><textarea data-e="nota" maxlength="500">' + esc(r.nota || '') + '</textarea></label>' +
       '<div class="botones"><button class="btn chico" data-mover="-1" type="button">' + ICONO.arriba + ' Subir</button><button class="btn chico" data-mover="1" type="button">' + ICONO.abajo + ' Bajar</button>' +
       '<button class="btn chico" data-duplicar type="button">' + ICO.copiar + ' Duplicar</button><button class="btn chico peligro" data-sacar type="button">' + ICONO.tacho + ' Sacar</button></div>' +
+      (H.esEscenario && H.base && (difBase() || { renglones: {} }).renglones[r.id] === 'cambiado' ? '<div class="aviso info aviso-base">' + ICO.rama + '<div>En la base este renglón es distinto. <button class="btn chico" data-alabase type="button">Volver al de la base</button></div></div>' : '') +
       '<p class="nota">En la lista también podés arrastrar el renglón desde ' + ICO.agarre.replace('class="i"', 'class="i en-texto"') + ' o deslizarlo a la izquierda para sacarlo.</p>' +
       '</div><div class="editor-pie"><button class="btn primario" data-cerrar>Listo</button></div></div>';
     pintarVivo();
@@ -740,6 +752,12 @@ window.PresuHoja = function (P) {
     $$('[data-mover]', capa).forEach(function (b) { b.onclick = function () { moverRenglon(r, Number(b.dataset.mover)); }; });
     $('[data-duplicar]', capa).onclick = function () { duplicarRenglon(r.id, true); toast('Renglón duplicado: estás editando la copia.', 'ok'); };
     $('[data-sacar]', capa).onclick = function () { sacarRenglon(r.id); };
+    if ($('[data-alabase]', capa)) $('[data-alabase]', capa).onclick = function () {
+      var b = (H.base.renglones || []).find(function (x) { return x.id === r.id; }); if (!b) return;
+      guardarFoto();
+      var i = H.hoja.renglones.indexOf(r); H.hoja.renglones[i] = copia(b);
+      recalcular(); cambio(true); pintarEditor(); toast('Volvió al valor de la base.', 'ok');
+    };
   }
 
   function moverRenglon(r, d) {
@@ -882,9 +900,11 @@ window.PresuHoja = function (P) {
       h.guardando = false;
       h.modificado = r.costeo.modificado;
       h.costeo = r.costeo;
+      if (r.familia) h.familia = r.familia;
+      if (r.base) h.base = r.base.hoja;
       if (estadoActual(h) === enviado) { h.sucio = false; h.estado = 'guardado'; try { localStorage.removeItem(CLAVE(h.id)); } catch (e) { } }
       else { h.estado = 'pendiente'; guardarLocal(h); if (H === h) programarGuardado(800); else guardar(h); }
-      if (H === h) pintarEstado();
+      if (H === h) { pintarEstado(); pintarEscenarios(); }
       S.costeos = null;
     }).catch(function (e) {
       h.guardando = false;
@@ -903,23 +923,27 @@ window.PresuHoja = function (P) {
     var t = { guardado: ['ok', ICONO.ok + ' Guardado'], pendiente: ['', 'Sin guardar…'], guardando: ['', 'Guardando…'], sinred: ['ambar', ICONO.alerta + ' Sin conexión'],
       conflicto: ['error', ICONO.alerta + ' No se guardó'], error: ['error', ICONO.alerta + ' No se guardó'] }[H.estado] || ['', ''];
     e.className = 'estado-guardado ' + t[0]; e.innerHTML = t[1];
-    pintarAvisoHoja();
+    pintarAvisoHoja(); pintarInfoEsc();
   }
   function pintarAvisoHoja() {
     var c = $('#avisoHoja'); if (!c || !H) return;
     if (H.conflictoPendiente) {
       c.innerHTML = '<div class="aviso ambar">' + ICONO.alerta + '<div>En este celular quedaron cambios sin mandar (' + fecha(H.conflictoPendiente.cuando) + '), pero alguien cambió la hoja después.' +
-        '<div class="botones"><button class="btn chico" data-descartar>Descartar lo mío</button><button class="btn chico primario" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
+        '<div class="botones"><button class="btn chico" data-descartar>Descartar lo mío</button>' + (H.costeo.esPlantilla ? '' : '<button class="btn chico primario" data-comoesc>Guardar lo mío como escenario</button>') +
+        '<button class="btn chico" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
       $('[data-descartar]', c).onclick = function () { try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } H.conflictoPendiente = null; pintarAvisoHoja(); };
       $('[data-aparte]', c).onclick = function () { guardarAparte(H.conflictoPendiente, this); };
+      if ($('[data-comoesc]', c)) $('[data-comoesc]', c).onclick = function () { guardarComoEscenario(H.conflictoPendiente, this); };
       return;
     }
     if (H.estado === 'sinred') { c.innerHTML = '<div class="aviso ambar">' + ICONO.alerta + '<div>Sin conexión: tus cambios están en este celular y se mandan solos cuando vuelva la señal.</div></div>'; return; }
     if (H.estado === 'conflicto') {
       c.innerHTML = '<div class="aviso error">' + ICONO.alerta + '<div>' + esc(H.mensajeConflicto || 'Alguien cambió esta hoja.') +
-        '<div class="botones"><button class="btn chico" data-recargar>Recargar (pierdo lo mío)</button><button class="btn chico primario" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
+        '<div class="botones"><button class="btn chico" data-recargar>Recargar (pierdo lo mío)</button>' + (H.costeo.esPlantilla ? '' : '<button class="btn chico primario" data-comoesc>Guardar lo mío como escenario</button>') +
+        '<button class="btn chico" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
       $('[data-recargar]', c).onclick = function () { try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } var id = H.id; H = null; pantallaHoja(id); };
       $('[data-aparte]', c).onclick = function () { guardarAparte({ hoja: limpio(H.hoja), nombre: H.nombre, rubro: H.rubro }, this); };
+      if ($('[data-comoesc]', c)) $('[data-comoesc]', c).onclick = function () { guardarComoEscenario({ hoja: limpio(H.hoja) }, this); };
       return;
     }
     if (H.costeo.esPlantilla && H.estado !== 'error') {
@@ -950,14 +974,28 @@ window.PresuHoja = function (P) {
   function menuHoja() {
     var c = $('#menuHoja');
     if (c.innerHTML) { c.innerHTML = ''; return; }
+    var nEsc = H.familia.filter(function (f) { return !f.esBase; }).length;
+    var yo = H.familia.find(function (f) { return f.id === H.id; }) || {};
     c.innerHTML = '<div class="tarjeta menu-hoja"><div class="botones columna">' +
       '<button class="btn" data-historial>' + ICO.reloj + ' Historial de cambios</button>' +
-      '<button class="btn" data-duplicar>' + ICO.copiar + ' Duplicar esta hoja</button>' +
+      (H.esEscenario ? (yo.elegido ? '' : '<button class="btn" data-elegir>' + ICONO.ok + ' Elegir este escenario para el presupuesto</button>') +
+        '<button class="btn" data-separar>' + ICO.copiar + ' Convertir en hoja aparte</button>'
+      : '<button class="btn" data-duplicar>' + ICO.copiar + ' Duplicar esta hoja</button>') +
       '<button class="btn" data-plantilla>' + ICO.plantilla + ' Guardar como plantilla</button>' +
-      '<button class="btn peligro" data-borrar>' + ICONO.tacho + ' Borrar esta hoja</button></div><div data-sub></div></div>';
+      '<button class="btn peligro" data-borrar>' + ICONO.tacho + (H.esEscenario ? ' Sacar este escenario' : ' Borrar esta hoja') + '</button></div><div data-sub></div></div>';
+    if ($('[data-elegir]', c)) $('[data-elegir]', c).onclick = function () {
+      var b = this; P.ocupado(b, true, 'Eligiendo…');
+      api('elegirEscenario', { id: H.id }).then(function (r) { H.familia = r.familia; c.innerHTML = ''; pintarEscenarios(); toast('Elegido: “' + H.nombre + '”. Es el que va a usar el presupuesto.', 'ok'); }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+    };
+    if ($('[data-separar]', c)) $('[data-separar]', c).onclick = function () {
+      var b = this; enviarYLuego(function () {
+        P.ocupado(b, true, 'Copiando…');
+        api('separarEscenario', { id: H.id }).then(function (n) { S.costeos = null; H = null; abrirConDatos(n); toast('Listo: ahora es una hoja aparte. El escenario sigue en la hoja original.', 'ok'); }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+      });
+    };
     var sub = $('[data-sub]', c);
     $('[data-historial]', c).onclick = function () { historial(sub); };
-    $('[data-duplicar]', c).onclick = function () { var b = this; enviarYLuego(function () { crear({ desde: 'costeo', id: H.id }, b); }); };
+    if ($('[data-duplicar]', c)) $('[data-duplicar]', c).onclick = function () { var b = this; enviarYLuego(function () { crear({ desde: 'costeo', id: H.id }, b); }); };
     $('[data-plantilla]', c).onclick = function () {
       sub.innerHTML = '<label class="campo" style="margin-top:10px"><span>Nombre de la plantilla</span><input data-nombre-pl value="' + esc(H.nombre) + '" maxlength="120"></label><button class="btn primario" data-ok-pl>Guardar plantilla</button>';
       $('[data-ok-pl]', sub).onclick = function () {
@@ -970,11 +1008,16 @@ window.PresuHoja = function (P) {
       };
     };
     $('[data-borrar]', c).onclick = function () {
-      sub.innerHTML = '<div class="confirmar-inline">¿Borrar “' + esc(H.nombre) + '”? Deja de aparecer en la lista y en la memoria de precios.<div class="botones"><button class="btn" data-no>No</button><button class="btn peligro lleno" data-si>Borrar</button></div></div>';
+      sub.innerHTML = '<div class="confirmar-inline">' + (H.esEscenario ? '¿Sacar el escenario “' + esc(H.nombre) + '”? La base y los otros escenarios no cambian.'
+        : '¿Borrar “' + esc(H.nombre) + '”' + (nEsc ? ' y sus ' + nEsc + (nEsc === 1 ? ' escenario' : ' escenarios') : '') + '? Deja de aparecer en la lista y en la memoria de precios.') +
+        '<div class="botones"><button class="btn" data-no>No</button><button class="btn peligro lleno" data-si>' + (H.esEscenario ? 'Sacar' : 'Borrar') + '</button></div></div>';
       $('[data-no]', sub).onclick = function () { sub.innerHTML = ''; };
       $('[data-si]', sub).onclick = function () {
         var b = this; P.ocupado(b, true, 'Borrando…');
-        api('borrarCosteo', { id: H.id, confirmado: true }).then(function () { try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } H.sucio = false; S.costeos = null; toast('Hoja borrada.', 'ok'); ir('#/costeos'); }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+        api('borrarCosteo', { id: H.id, confirmado: true }).then(function () {
+          try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } H.sucio = false; S.costeos = null;
+          if (H.esEscenario) { toast('Escenario sacado.', 'ok'); ir('#/costeo/' + encodeURIComponent(H.famId)); } else { toast('Hoja borrada.', 'ok'); ir('#/costeos'); }
+        }).catch(function (e) { P.ocupado(b, false); fallo(e); });
       };
     };
   }
@@ -1031,6 +1074,7 @@ window.PresuHoja = function (P) {
   function abrirChat() {
     if (!H) return;
     H.chat = H.chat || { mensajes: [], cargado: false, enviando: false, restantes: null };
+    CHATS[H.famId] = H.chat;
     H.chat.abierto = true;
     document.body.classList.add('con-chat');
     var p = document.getElementById('chatPanel');
@@ -1082,7 +1126,7 @@ window.PresuHoja = function (P) {
       if (m.rol === 'persona') return '<div class="msg msg-yo">' + esc(m.texto).replace(/\n/g, '<br>') + '</div>';
       if (m.rol === 'error') return '<div class="msg msg-error">' + ICONO.alerta + '<div>' + esc(m.texto) + '<br><button class="btn texto" data-reintentar="' + i + '">Probar de nuevo</button></div></div>';
       var cs = (m.cambios || []).filter(function (x) { return !x.interno; });
-      var vivos = !m.viejo;
+      var vivos = !m.viejo && m.costeoId === H.id;
       return '<div class="msg msg-claude"><div>' + textoClaude(m.texto) + '</div>' +
         (cs.length ? '<div class="cambios">' + cs.map(function (x) {
           var j = m.cambios.indexOf(x);
@@ -1119,9 +1163,10 @@ window.PresuHoja = function (P) {
     pintarChat();
     api('chatCosteo', { id: H.id, hoja: limpio(H.hoja), texto: texto }, true).then(function (r) {
       c.enviando = false; c.restantes = r.restantes;
-      var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [] };
+      var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [], costeoId: hoja.id };
       c.mensajes.push(m);
       if (H !== hoja) return;
+      if (r.escenarioNuevo) { escenarioDeClaude(m, r.escenarioNuevo); pintarChat(); return; }
       if (m.cambios.length) {
         guardarFoto();
         m.cambios.forEach(function (x) { if (!aplicarCambio(x, 'despues')) { x._deshecho = true; x._salteado = true; } });
@@ -1175,6 +1220,201 @@ window.PresuHoja = function (P) {
   }
 
   /** Al salir de la hoja: manda lo pendiente y saca la barra y el editor. */
+  // ======================= ESCENARIOS =======================
+  // Un escenario es la base con cambios encima (Escenarios.gs): lo que se corrige en la base le llega, salvo lo que el escenario cambió.
+  function tituloHoja() { titulo(H.esEscenario ? H.costeo.nombre + ' — ' + (H.nombre || 'escenario') : (H.nombre || 'Hoja de costeo')); }
+  function etiquetaDato(k) { var d = DATOS.find(function (x) { return x[0] === k; }); return d ? d[1] : k === 'ks' ? 'k' : k === 'unidad' ? 'Unidad' : k; }
+  function irA(id) { enviarYLuego(function () { ir('#/costeo/' + encodeURIComponent(id)); }); }
+
+  /** Qué tiene este escenario distinto de su base: { datos: [campo], renglones: {id: 'cambiado'|'nuevo'}, sacados: [concepto] }. */
+  function difBase() {
+    if (!H || !H.esEscenario || !H.base) return null;
+    var b = H.base;
+    var out = { datos: [], renglones: {}, sacados: [] }, deBase = {}, enHoja = {};
+    Object.keys(H.hoja.datos).forEach(function (k) { if (normDato(H.hoja.datos[k]) !== normDato(b.datos[k])) out.datos.push(k); });
+    b.renglones.forEach(function (r) { deBase[r.id] = r; });
+    H.hoja.renglones.forEach(function (r) {
+      enHoja[r.id] = true;
+      var x = deBase[r.id];
+      if (!x) out.renglones[r.id] = 'nuevo';
+      else if (normRenglon(x) !== normRenglon(r)) out.renglones[r.id] = 'cambiado';
+    });
+    b.renglones.forEach(function (r) { if (!enHoja[r.id]) out.sacados.push(r.concepto || 'renglón'); });
+    return out;
+  }
+  /** Para comparar con la base: el servidor guarda números aunque en pantalla se escriban como texto argentino. */
+  function normNum(v) {
+    if (typeof v === 'string' && v.trim() !== '') { var n = Number(v.trim().replace(/\./g, '').replace(',', '.')); if (!isNaN(n)) return n; }
+    return v == null ? '' : v;
+  }
+  function normDato(v) { return JSON.stringify(Array.isArray(v) ? v.map(normNum) : normNum(v)); }
+  function normRenglon(r) {
+    var f = r.fuente || {}, v = r.valores || {};
+    return JSON.stringify([r.rubro, String(r.concepto || '').trim(), r.forma, r.moneda || 'ARS', !!r.confirmado, String(r.nota || ''), f.tipo || 'manual', String(f.texto || ''), !!f.precioVenta,
+      Object.keys(v).sort().filter(function (k) { return v[k] !== '' && v[k] != null; }).map(function (k) {
+        return [k, Array.isArray(v[k]) ? v[k].map(function (p) { return [String(p.puesto || ''), normNum(p.cantidad), normNum(p.jornal)]; }) : normNum(v[k])];
+      })]);
+  }
+
+  function pintarEscenarios() {
+    var c = $('#escenarios'); if (!c || !H) return;
+    if (H.costeo.esPlantilla) { c.innerHTML = ''; return; }
+    var fam = H.familia.length ? H.familia : [{ id: H.id, nombre: 'Base', esBase: true, elegido: true }];
+    var varios = fam.length > 1;
+    var abierto_ = $('[data-probar-form]', c) && $('[data-probar-form]', c).innerHTML;
+    if (abierto_) { pintarInfoEsc(); return; }   // no pisar el nombre que se está escribiendo
+    c.innerHTML = '<div class="esc-tabs" role="tablist" aria-label="Escenarios de esta hoja">' + fam.map(function (f) {
+      var act = f.id === H.id;
+      return '<button type="button" role="tab" aria-selected="' + act + '" class="esc-tab' + (act ? ' activo' : '') + '" data-esc="' + esc(f.id) + '">' +
+        (f.esBase ? '' : ICO.rama) + '<span class="esc-n">' + esc(act && !f.esBase ? (H.nombre || f.nombre) : f.nombre) + '</span>' +
+        (f.elegido && varios ? '<span class="esc-vale">' + ICONO.ok + ' vale</span>' : '') + '</button>';
+    }).join('') +
+      '<button type="button" class="esc-tab esc-nuevo" data-probar>' + ICO.mas + ' Probar un cambio</button>' +
+      (varios ? '<button type="button" class="esc-tab esc-comparar" data-comparar>' + ICO.comparar + ' Comparar</button>' : '') +
+      '</div><div data-probar-form></div><div id="escInfo"></div>';
+    pintarInfoEsc();
+    $$('[data-esc]', c).forEach(function (b) { b.onclick = function () { if (b.dataset.esc !== H.id) irA(b.dataset.esc); }; });
+    if ($('[data-comparar]', c)) $('[data-comparar]', c).onclick = function () { var f = H.famId; enviarYLuego(function () { ir('#/comparar/' + encodeURIComponent(f)); }); };
+    $('[data-probar]', c).onclick = function () {
+      var caja = $('[data-probar-form]', c);
+      if (caja.innerHTML) { caja.innerHTML = ''; return; }
+      caja.innerHTML = '<div class="esc-form"><input data-esc-nombre maxlength="60" placeholder="Qué probás: “30 t por viaje”, “2 rodillos”…" aria-label="Nombre del escenario">' +
+        '<button class="btn primario chico" data-esc-ok type="button">Probar</button><button class="btn chico" data-esc-no type="button">Cancelar</button></div>' +
+        '<p class="nota">Copia ' + (H.esEscenario ? 'este escenario' : 'la hoja') + ' en un escenario aparte: cambiás lo que quieras sin tocar ' + (H.esEscenario ? 'este' : 'la base') + ', y después los comparás.</p>';
+      var inp = $('[data-esc-nombre]', caja); inp.focus();
+      var ok = function () {
+        var nombre = inp.value.trim(), b = $('[data-esc-ok]', caja);
+        if (!nombre) { toast('Ponele un nombre corto, por ejemplo “30 t por viaje”.', 'error'); inp.focus(); return; }
+        enviarYLuego(function () {
+          P.ocupado(b, true, 'Armando…');
+          api('nuevoEscenario', { id: H.id, nombre: nombre }).then(function (n) {
+            S.costeos = null; H = null; abrirConDatos(n);
+            toast('Escenario “' + nombre + '” listo: lo que cambies acá no toca la base.', 'ok');
+          }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+        });
+      };
+      $('[data-esc-ok]', caja).onclick = ok;
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ok(); } if (e.key === 'Escape') caja.innerHTML = ''; });
+      $('[data-esc-no]', caja).onclick = function () { caja.innerHTML = ''; };
+    };
+  }
+
+  /** Debajo de las pestañas, en un escenario: qué cambió respecto de la base. */
+  function pintarInfoEsc() {
+    var c = $('#escInfo'); if (!c || !H) return;
+    if (!H.esEscenario) { c.innerHTML = ''; return; }
+    var d = difBase(), partes = [];
+    if (d) {
+      d.datos.forEach(function (k) { partes.push(etiquetaDato(k)); });
+      H.hoja.renglones.forEach(function (r) { if (d.renglones[r.id]) partes.push((d.renglones[r.id] === 'nuevo' ? '+ ' : '') + (r.concepto || 'renglón')); });
+      d.sacados.forEach(function (t) { partes.push('− ' + t); });
+    }
+    c.innerHTML = '<div class="esc-info">' + (partes.length ? '<b>Cambiado en este escenario:</b> ' + esc(partes.join(' · ')) : 'Todavía igual a la base: cambiá lo que quieras probar.') +
+      '<span class="nota"> Lo que corrijan en la base llega acá, salvo lo que cambiaste.</span></div>';
+  }
+
+  function guardarComoEscenario(lo, btn) {
+    var origen = H.id;
+    P.ocupado(btn, true, 'Guardando…');
+    api('nuevoEscenario', { id: origen, nombre: 'Lo de ' + (miNombre().split(' ')[0] || 'este celular'), hoja: lo.hoja }).then(function (n) {
+      try { localStorage.removeItem(CLAVE(origen)); } catch (e) { }
+      S.costeos = null; H = null; abrirConDatos(n);
+      toast('Guardé tus cambios como un escenario: compará con lo que cambió el otro y elegí.', 'ok');
+    }).catch(function (e) { P.ocupado(btn, false); fallo(e); });
+  }
+
+  /** Claude pidió un escenario nuevo: se arma con la hoja abierta + sus cambios, y se abre. */
+  function escenarioDeClaude(m, nombre) {
+    var nueva = limpio(H.hoja);
+    m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(nueva, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
+    enviarYLuego(function () {
+      api('nuevoEscenario', { id: H.id, nombre: nombre, hoja: nueva }).then(function (n) {
+        m.costeoId = n.costeo.id;
+        m.texto += '\n\n(Lo armé en el escenario “' + nombre + '”: la hoja de antes no cambió.)';
+        S.costeos = null; H = null; abrirConDatos(n);
+        resaltarCambios(m.cambios); pintarRubros(); pintarChat();
+      }).catch(function (e) { m.texto += '\n\n(No pude armar el escenario: ' + ((e && e.error) || 'falló') + ')'; pintarChat(); });
+    });
+  }
+
+  // ---------- comparar escenarios lado a lado ----------
+  function pantallaComparar(id) {
+    salir();
+    titulo('Comparar escenarios');
+    P.cargando('Calculando los escenarios…');
+    api('escenarios', { id: id }).then(function (fam) { pintarComparar(id, fam); }).catch(function (e) { fallo(e); ir('#/costeos'); });
+  }
+  function pintarComparar(id, fam) {
+    var base = fam[0], u = base.hoja.datos.unidad || 't';
+    titulo(base.nombreHoja || 'Comparar escenarios');
+    var igual = function (x, y) { return JSON.stringify(x == null ? '' : x) === JSON.stringify(y == null ? '' : y); };
+    var dif = function (v, b) {
+      if (v == null || b == null) return '';
+      var d = v - b;
+      if (Math.abs(d) < 0.5) return '<small class="cmp-igual">igual</small>';
+      return '<small class="cmp-dif">' + (d > 0 ? '▲ +' : '▼ −') + pesos(Math.abs(d)).replace('$ ', '$') + (b ? ' (' + (d > 0 ? '+' : '−') + F(Math.abs(d) / b * 100, 1) + ' %)' : '') + '</small>';
+    };
+    var col = function (fn, cls) { return fam.map(function (f, i) { return '<td class="' + (cls ? cls(f, i) : '') + '">' + fn(f, i) + '</td>'; }).join(''); };
+    var filas = [];
+    filas.push('<tr class="cmp-total"><th>Costo directo</th>' + col(function (f) { return '<b>' + pesos(f.resultado.total.porUnidad) + '</b><small>/' + esc(u) + '</small>' + (f.esBase ? '' : dif(f.resultado.total.porUnidad, base.resultado.total.porUnidad)); }) + '</tr>');
+    var ksBase = base.resultado.conK || [], km = ksBase.length ? ksBase[Math.floor((ksBase.length - 1) / 2)] : null;
+    if (km) filas.push('<tr><th>Con k ' + corto(km.k) + '</th>' + col(function (f) { var k = (f.resultado.conK || []).find(function (x) { return x.k === km.k; }); return k ? pesos(k.porUnidad) : '—'; }) + '</tr>');
+    if (base.resultado.total.porM2 != null) filas.push('<tr><th>Por m²</th>' + col(function (f) { return pesos(f.resultado.total.porM2); }) + '</tr>');
+    if (base.resultado.total.porMes != null) filas.push('<tr><th>Por mes</th>' + col(function (f) { return pesos(f.resultado.total.porMes); }) + '</tr>');
+    var campos = ['unidad'].concat(DATOS.map(function (d) { return d[0]; }), ['ks']).filter(function (k) { return fam.some(function (f) { return !igual(f.hoja.datos[k], base.hoja.datos[k]); }); });
+    if (campos.length) {
+      filas.push('<tr class="cmp-sec"><th colspan="' + (fam.length + 1) + '">Datos que cambian</th></tr>');
+      campos.forEach(function (k) {
+        filas.push('<tr><th>' + esc(etiquetaDato(k)) + '</th>' + col(function (f) { var v = f.hoja.datos[k]; return Array.isArray(v) ? v.map(corto).join(' / ') : (v === '' || v == null ? '—' : typeof v === 'number' ? corto(v) : esc(v)); },
+          function (f) { return !f.esBase && !igual(f.hoja.datos[k], base.hoja.datos[k]) ? 'cmp-cambia' : ''; }) + '</tr>');
+      });
+    }
+    var ids = [], concepto = {};
+    fam.forEach(function (f) { f.hoja.renglones.forEach(function (r) { if (ids.indexOf(r.id) < 0) { ids.push(r.id); concepto[r.id] = r; } }); });
+    var valorDe = function (f, rid) {
+      if (!f.hoja.renglones.some(function (r) { return r.id === rid; })) return undefined;
+      var x = (f.resultado.renglones || []).find(function (r) { return r.id === rid; }) || {};
+      return x.error ? null : x.porUnidad;
+    };
+    var distinto = function (v, b) { return (v === undefined) !== (b === undefined) || (v === null) !== (b === null) || (v != null && b != null && Math.abs(v - b) >= 0.5); };
+    var cambian = ids.filter(function (rid) { var b = valorDe(base, rid); return fam.some(function (f) { return distinto(valorDe(f, rid), b); }); });
+    if (cambian.length) {
+      filas.push('<tr class="cmp-sec"><th colspan="' + (fam.length + 1) + '">Renglones que cambian (por ' + esc(u) + ')</th></tr>');
+      cambian.forEach(function (rid) {
+        var r = concepto[rid], b = valorDe(base, rid);
+        filas.push('<tr><th>' + esc(r.concepto || 'Renglón') + '<small>' + esc(r.rubro) + '</small></th>' + col(function (f) {
+          var v = valorDe(f, rid);
+          if (v === undefined) return '<span class="cmp-no">no está</span>';
+          if (v === null) return '—';
+          return pesos(v) + (f.esBase ? '' : b === undefined ? '<small class="cmp-dif">nuevo</small>' : dif(v, b));
+        }, function (f) { return !f.esBase && distinto(valorDe(f, rid), b) ? 'cmp-cambia' : ''; }) + '</tr>');
+      });
+    }
+    var iguales = ids.length - cambian.length;
+    $('#vista').innerHTML = '<section class="pagina comparar">' +
+      '<div class="hoja-cab"><button class="volver" data-volver>' + ICONO.atras + ' Volver a la hoja</button></div>' +
+      '<h2>Comparar escenarios</h2><p class="nota">' + esc(base.nombreHoja || '') + ' · Las diferencias son contra la base. Elegí el que vale para el presupuesto.</p>' +
+      '<div class="cmp-scroll"><table class="cmp"><thead><tr><th></th>' + fam.map(function (f) {
+        return '<th><div class="cmp-nombre">' + (f.esBase ? '' : ICO.rama) + esc(f.nombre) + '</div>' +
+          (f.elegido ? '<span class="esc-vale">' + ICONO.ok + ' vale para el presupuesto</span>' : '<button class="btn chico" data-elegir="' + esc(f.id) + '" type="button">Elegir este</button>') +
+          '<button class="btn texto chico" data-abrir="' + esc(f.id) + '" type="button">Abrir</button></th>';
+      }).join('') + '</tr></thead><tbody>' + filas.join('') + '</tbody></table></div>' +
+      (iguales > 0 ? '<p class="nota">' + (cambian.length ? 'Los otros ' : 'Los ') + iguales + (iguales === 1 ? ' renglón da' : ' renglones dan') + ' lo mismo en todos.</p>' : '') +
+      '</section>';
+    $('[data-volver]').onclick = function () { ir('#/costeo/' + encodeURIComponent(id)); };
+    $$('[data-abrir]').forEach(function (b) { b.onclick = function () { ir('#/costeo/' + encodeURIComponent(b.dataset.abrir)); }; });
+    $$('[data-elegir]').forEach(function (b) {
+      b.onclick = function () {
+        P.ocupado(b, true, 'Eligiendo…');
+        api('elegirEscenario', { id: b.dataset.elegir }).then(function (r) {
+          fam.forEach(function (f) { var x = r.familia.find(function (y) { return y.id === f.id; }); f.elegido = !!(x && x.elegido); });
+          S.costeos = null; pintarComparar(id, fam);
+          var e = fam.find(function (f) { return f.elegido; }); toast('Elegido: ' + (e ? e.nombre : 'Base') + '. Es el que va a usar el presupuesto.', 'ok');
+        }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+      };
+    });
+  }
+
   function salir() {
     var barra = document.getElementById('barraRes'); if (barra) barra.remove();
     var capa = document.getElementById('capaEditor'); if (capa) { capa.remove(); }
@@ -1185,5 +1425,5 @@ window.PresuHoja = function (P) {
     H = null;
   }
 
-  return { inicio: pantallaInicio, costeos: pantallaCosteos, hoja: pantallaHoja, salir: salir, buscadorMemoria: buscadorMemoria, abrirOrigenMemoria: abrirOrigenMemoria, filaMemoria: filaMemoria };
+  return { inicio: pantallaInicio, costeos: pantallaCosteos, hoja: pantallaHoja, comparar: pantallaComparar, salir: salir, buscadorMemoria: buscadorMemoria, abrirOrigenMemoria: abrirOrigenMemoria, filaMemoria: filaMemoria };
 };

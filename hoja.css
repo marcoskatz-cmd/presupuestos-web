@@ -246,3 +246,49 @@ body.con-capa .btn-claude, body.con-capa .snack { display: none; }
   .chat { left: auto; width: 400px; top: var(--barra-h); border-left: 1px solid var(--linea); border-top: none; box-shadow: -6px 0 20px rgba(23,28,46,.08); }
   body.con-chat { padding-right: 400px; }
 }
+
+/* ---------- escenarios ---------- */
+.esc-de { display: flex; align-items: center; gap: 4px; font-size: .86rem; color: var(--texto-2); margin: 2px 0 -2px; }
+.esc-de svg { width: 16px; height: 16px; color: var(--teal); }
+.esc-de .btn.texto { padding: 0 2px; min-height: 0; font-size: .86rem; font-weight: 700; }
+.esc-tabs { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 1px 8px; margin: 6px 0 4px; scrollbar-width: none; }
+.esc-tabs::-webkit-scrollbar { display: none; }
+.esc-tab { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--linea-fuerte);
+  background: var(--superficie); color: var(--texto); font-weight: 600; font-size: .9rem; white-space: nowrap; }
+.esc-tab svg { width: 16px; height: 16px; }
+.esc-tab.activo { background: var(--azul); border-color: var(--azul); color: #fff; }
+.esc-tab.activo .esc-vale { background: rgba(255,255,255,.2); color: #fff; }
+.esc-nuevo { border-style: dashed; color: var(--azul); }
+.esc-comparar { color: var(--azul); border-color: var(--azul-claro); }
+.esc-vale { display: inline-flex; align-items: center; gap: 2px; padding: 1px 7px; border-radius: 999px; background: var(--teal-suave, #d9f2ef); color: var(--teal-texto, #0b6b63); font-size: .74rem; font-weight: 700; }
+.esc-vale svg { width: 12px; height: 12px; }
+.esc-form { display: flex; gap: 6px; align-items: center; }
+.esc-form input { flex: 1; min-width: 0; min-height: 42px; padding: 8px 12px; border: 1px solid var(--linea-fuerte); border-radius: var(--radio-s); font: inherit; }
+.aviso-esc > svg, .aviso-base > svg { color: var(--teal); }
+.esc-cambios { margin-top: 4px; font-size: .86rem; }
+.badge-esc { display: inline-block; padding: 0 6px; border-radius: 999px; background: var(--teal-suave, #d9f2ef); color: var(--teal-texto, #0b6b63); font-size: .72rem; font-weight: 700; vertical-align: 1px; }
+.rg.esc-cambiado { box-shadow: inset 3px 0 0 var(--teal); }
+.chip-esc { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; color: var(--teal-texto, #0b6b63); font-weight: 600; }
+.chip-esc svg { width: 13px; height: 13px; }
+
+/* ---------- comparar ---------- */
+.comparar h2 { margin: 6px 0 2px; }
+.cmp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px -12px; padding: 0 12px; }
+table.cmp { border-collapse: separate; border-spacing: 0; min-width: 100%; font-variant-numeric: tabular-nums; background: var(--superficie); border-radius: var(--radio); }
+table.cmp th, table.cmp td { padding: 8px 10px; border-bottom: 1px solid var(--linea); text-align: right; vertical-align: top; min-width: 120px; }
+table.cmp tbody th, table.cmp thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--superficie); text-align: left; font-weight: 600; min-width: 112px; max-width: 140px; box-shadow: 1px 0 0 var(--linea); }
+table.cmp tbody th small { display: block; font-weight: 400; color: var(--texto-3); font-size: .76rem; }
+table.cmp thead th { vertical-align: bottom; text-align: left; }
+.cmp-nombre { display: flex; align-items: center; gap: 4px; font-family: var(--display); font-size: 1rem; margin-bottom: 4px; white-space: nowrap; }
+.cmp-nombre svg { width: 16px; height: 16px; color: var(--teal); }
+table.cmp thead .btn { margin: 2px 4px 0 0; }
+table.cmp td small { display: block; font-size: .76rem; }
+.cmp-total td b { font-size: 1.1rem; color: var(--azul); }
+.cmp-total td > small:first-of-type { display: inline; }
+.cmp-sec th { background: var(--fondo-2) !important; font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; color: var(--texto-2); text-align: left !important; }
+td.cmp-cambia { background: var(--ambar-suave); }
+.cmp-dif { color: var(--ambar-texto); font-weight: 700; }
+.cmp-igual { color: var(--texto-3); }
+.cmp-no { color: var(--texto-3); font-style: italic; }
+.esc-info { margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid var(--teal); background: var(--teal-suave); border-radius: 0 var(--radio-s) var(--radio-s) 0; font-size: .86rem; color: #0a6b5f; }
+.esc-info .nota { color: var(--texto-2); }

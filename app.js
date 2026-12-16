@@ -126,6 +126,7 @@
     Hoja.salir();
     if (h[0] === 'inicio' && puedeCargar()) { marcarTab('inicio'); return Hoja.inicio(); }
     if (h[0] === 'costeos' && puedeCargar()) { marcarTab('costeos'); return Hoja.costeos(h[1]); }
+    if (h[0] === 'comparar' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.comparar(decodeURIComponent(h[1])); }
     if (h[0] === 'ver' && h[1]) { marcarTab('presupuestos'); return pantallaVer(decodeURIComponent(h[1])); }
     if (h[0] === 'editar' && h[1] && puedeCargar()) { marcarTab('presupuestos'); return abrirEditor(decodeURIComponent(h[1])); }
     if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('presupuestos'); return pantallaNuevo(h[1]); }
