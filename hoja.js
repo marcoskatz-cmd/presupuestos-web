@@ -1086,7 +1086,7 @@ window.PresuHoja = function (P) {
       return '<div class="msg msg-claude"><div>' + textoClaude(m.texto) + '</div>' +
         (cs.length ? '<div class="cambios">' + cs.map(function (x) {
           var j = m.cambios.indexOf(x);
-          return '<div class="cambio' + (x._deshecho ? ' deshecho' : '') + '"><span>' + esc(x.texto) + '</span>' +
+          return '<div class="cambio' + (x._deshecho ? ' deshecho' : '') + '"><span>' + esc(x.texto) + (x._salteado ? ' <i>(no aplicado: lo cambiaste mientras tanto)</i>' : '') + '</span>' +
             (vivos ? '<button type="button" class="btn texto" data-cambio="' + i + ':' + j + '">' + (x._deshecho ? 'Volver a poner' : 'Deshacer') + '</button>' : '') + '</div>';
         }).join('') + (vivos && cs.length > 1 ? '<button type="button" class="btn texto deshacer-todo" data-todos="' + i + '">' + (cs.every(function (x) { return x._deshecho; }) ? 'Volver a poner todo' : 'Deshacer todo') + '</button>' : '') + '</div>' : '') + '</div>';
     }).join('');
@@ -1124,7 +1124,9 @@ window.PresuHoja = function (P) {
       if (H !== hoja) return;
       if (m.cambios.length) {
         guardarFoto();
-        m.cambios.forEach(function (x) { aplicarCambio(x, 'despues'); });
+        m.cambios.forEach(function (x) { if (!aplicarCambio(x, 'despues')) { x._deshecho = true; x._salteado = true; } });
+        var salteados = m.cambios.filter(function (x) { return x._salteado && !x.interno; }).length;
+        if (salteados) toast(salteados === 1 ? 'Un cambio de Claude no lo apliqué: ese renglón o dato lo cambiaste mientras tanto.' : salteados + ' cambios de Claude no los apliqué: los cambiaste mientras tanto.');
         resaltarCambios(m.cambios);
         recalcular(); cambio(true);
       }
@@ -1137,22 +1139,7 @@ window.PresuHoja = function (P) {
   }
 
   /** Aplica un cambio de Claude sobre la hoja en pantalla. lado = 'despues' (aplicar) o 'antes' (deshacer). */
-  function aplicarCambio(x, lado) {
-    var h = H.hoja, val = x[lado] === undefined ? null : x[lado];
-    if (x.tipo === 'dato') { h.datos[x.campo] = copia(val === null ? '' : val); return; }
-    if (x.tipo === 'rubros') {
-      h.rubros = copia(val || []); return;   // los rubros que usen los renglones y falten los vuelve a poner pintarRubros
-    }
-    if (x.tipo !== 'renglon') return;
-    var i = h.renglones.findIndex(function (r) { return r.id === x.id; });
-    if (lado === 'despues') x._iAntes = i;
-    if (i >= 0) h.renglones.splice(i, 1);
-    if (!val) return;
-    var donde = lado === 'despues' ? (x.indice >= 0 ? x.indice : i) : x._iAntes;
-    if (donde == null || donde < 0 || donde > h.renglones.length) donde = h.renglones.length;
-    h.renglones.splice(donde, 0, copia(val));
-    if (h.rubros.indexOf(val.rubro) < 0) h.rubros.push(val.rubro);
-  }
+  function aplicarCambio(x, lado) { return window.aplicarCambioHoja(H.hoja, x, lado); }   // web/cambios.js
 
   /** Deshacer / volver a poner cambios de un mensaje de Claude (uno o varios). */
   function alternarCambios(iMsg, idx) {
@@ -1168,11 +1155,15 @@ window.PresuHoja = function (P) {
       for (var k = j + 1; k < m.cambios.length && m.cambios[k].interno; k++) if (lista.indexOf(k) < 0) extra.push(k);
     });
     lista = lista.concat(extra);
-    lista.forEach(function (j) { var x = m.cambios[j]; if (!!x._deshecho === deshacerlos) return; aplicarCambio(x, deshacerlos ? 'antes' : 'despues'); x._deshecho = deshacerlos; });
+    var fallaron = 0;
+    lista.forEach(function (j) {
+      var x = m.cambios[j]; if (!!x._deshecho === deshacerlos) return;
+      if (aplicarCambio(x, deshacerlos ? 'antes' : 'despues')) { x._deshecho = deshacerlos; x._salteado = false; } else if (!x.interno) fallaron++;
+    });
     resaltarCambios(lista.map(function (j) { return m.cambios[j]; }));
     recalcular(); cambio(true);
     pintarChat();
-    toast(deshacerlos ? 'Deshecho.' : 'Vuelto a poner.');
+    toast(fallaron ? (fallaron === 1 ? 'Uno no se pudo: ese renglón ya no está o lo cambiaste.' : fallaron + ' no se pudieron: esos renglones ya no están o los cambiaste.') : (deshacerlos ? 'Deshecho.' : 'Vuelto a poner.'));
   }
 
   function resaltarCambios(cs) {
