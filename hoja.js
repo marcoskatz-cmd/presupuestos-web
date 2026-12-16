@@ -37,8 +37,13 @@ window.PresuHoja = function (P) {
     plantilla: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M17.5 14v7"/></svg>',
     copiar: '<svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
     pliego: '<svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 15l2 2 4-4"/></svg>',
-    cerrar: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    cerrar: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    agarre: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>',
+    chispa: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
+    enviar: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg>'
   };
+  // Mientras se arrastra un renglón con el dedo, la página no se mueve (salvo el autodesplazamiento).
+  document.addEventListener('touchmove', function (e) { if (document.body.classList.contains('arrastrando') && e.cancelable) e.preventDefault(); }, { passive: false });
   function etiquetaOrigen(o) { return o === 'referencia' ? 'Referencia' : o === 'venta' ? 'Precio de venta' : 'Costeo'; }
 
   // ======================= memoria de precios (lista reutilizable) =======================
@@ -209,7 +214,7 @@ window.PresuHoja = function (P) {
     if (location.hash !== '#/costeo/' + encodeURIComponent(id)) history.pushState(null, '', '#/costeo/' + encodeURIComponent(id));
     H = { id: id, costeo: c.costeo, hoja: c.hoja, modificado: c.costeo.modificado, nombre: c.costeo.nombre, rubro: c.costeo.rubro,
       sucio: false, guardando: false, estado: 'guardado', deshacer: [], rehacer: [], datosAbiertos: !c.hoja.renglones.length, vista: 'unidad',
-      desglose: false, editando: null, conflictoPendiente: null };
+      desglose: false, editando: null, conflictoPendiente: null, chat: null };
     // ¿Quedaron cambios en este celular sin mandar?
     var pend = null; try { pend = JSON.parse(localStorage.getItem(CLAVE(id)) || 'null'); } catch (e) { pend = null; }
     if (pend && pend.hoja) {
@@ -251,6 +256,8 @@ window.PresuHoja = function (P) {
     var barra = document.getElementById('barraRes');
     if (!barra) { barra = document.createElement('div'); barra.id = 'barraRes'; barra.className = 'barra-res'; document.body.appendChild(barra); }
     pintarDatos(); pintarRubros(); pintarBarra(); pintarEstado(); pintarAvisoHoja();
+    botonClaude();
+    if (H.chat && H.chat.abierto && !document.getElementById('chatPanel')) abrirChat();
     $('[data-volver]').onclick = function () { ir('#/costeos'); };
     $('#btnDeshacer').onclick = deshacer;
     $('#btnRehacer').onclick = rehacer;
@@ -335,36 +342,186 @@ window.PresuHoja = function (P) {
     H.hoja.rubros = rubros;
     var avisosPor = {};
     (H.res.avisos || []).forEach(function (a) { (avisosPor[a.renglonId] = avisosPor[a.renglonId] || []).push(a); });
+    var resaltar = H.resaltarVarios || {};
     caja.innerHTML = rubros.map(function (rb, ir_) {
       var sub = (H.res.rubros || []).find(function (x) { return x.rubro === rb; });
       var filas = H.hoja.renglones.filter(function (r) { return r.rubro === rb; });
       return '<div class="rubro" data-rubro="' + esc(rb) + '"><div class="rubro-cab"><h3>' + esc(rb) + '</h3><span class="rubro-sub">' +
         (sub ? pesos(sub.subtotal) + u + ' · ' + F(sub.incidencia, 1) + ' %' : '') + '</span><button class="barra-btn" data-menurubro="' + ir_ + '" aria-label="Opciones del rubro">' + ICO.puntos + '</button></div>' +
-        '<div data-menu-rubro="' + ir_ + '"></div>' +
+        '<div data-menu-rubro="' + ir_ + '"></div><div class="rg-lista" data-lista="' + esc(rb) + '">' +
         filas.map(function (r) {
           var x = resDe(r.id), av = (avisosPor[r.id] || []);
           var supuesto = av.some(function (a) { return a.tipo === 'supuesto'; }), viejo = av.some(function (a) { return a.tipo === 'viejo'; });
           var otros = av.filter(function (a) { return a.tipo !== 'supuesto' && a.tipo !== 'viejo' && !(a.tipo === 'vacio' && !x.error); });
-          return '<button class="rg' + (x.error ? ' con-error' : '') + (H.resaltar === r.id ? ' resaltado' : '') + '" data-rg="' + esc(r.id) + '"><span class="rg-txt"><b>' + esc(r.concepto || 'Renglón sin nombre') + '</b>' +
+          return '<div class="rg-fila" data-fila="' + esc(r.id) + '"><div class="rg-atras"><button type="button" class="rg-a-dup" data-dup="' + esc(r.id) + '" tabindex="-1">' + ICO.copiar + 'Duplicar</button>' +
+            '<button type="button" class="rg-a-sac" data-sac="' + esc(r.id) + '" tabindex="-1">' + ICONO.tacho + 'Sacar</button></div>' +
+            '<div class="rg' + (x.error ? ' con-error' : '') + (H.resaltar === r.id || resaltar[r.id] ? ' resaltado' : '') + '" data-rg="' + esc(r.id) + '" role="button" tabindex="0" aria-label="' + esc((r.concepto || 'Renglón sin nombre') + ': tocá para editar') + '">' +
+            '<span class="rg-agarre" data-agarre aria-label="Arrastrar para mover" title="Arrastrar para mover">' + ICO.agarre + '</span>' +
+            '<span class="rg-txt"><b>' + esc(r.concepto || 'Renglón sin nombre') + '</b>' +
             (supuesto ? ' <span class="badge-supuesto">supuesto</span>' : '') + (viejo ? ' <span class="badge-vieja">' + ICO.reloj + ' viejo</span>' : '') +
-            '<small>' + esc(x.error ? '' : x.cuenta) + '</small></span><span class="rg-num"><b>' + (x.error ? '—' : pesos(x.porUnidad)) + '</b><small>' + (x.error ? '' : F(x.incidencia, 1) + ' %') + '</small></span></button>' +
-            otros.map(function (a) { return '<div class="aviso ' + (a.tipo === 'vacio' ? 'error' : 'ambar') + ' aviso-rg">' + ICONO.alerta + '<div>' + esc(a.texto) + '</div></div>'; }).join('');
+            '<small>' + esc(x.error ? '' : x.cuenta) + '</small></span><span class="rg-num"><b>' + (x.error ? '—' : pesos(x.porUnidad)) + '</b><small>' + (x.error ? '' : F(x.incidencia, 1) + ' %') + '</small></span>' +
+            '<button type="button" class="rg-rapido" data-sac="' + esc(r.id) + '" aria-label="Sacar ' + esc(r.concepto || 'renglón') + '" title="Sacar">' + ICONO.tacho + '</button></div>' +
+            otros.map(function (a) { return '<div class="aviso ' + (a.tipo === 'vacio' ? 'error' : 'ambar') + ' aviso-rg">' + ICONO.alerta + '<div>' + esc(a.texto) + '</div></div>'; }).join('') + '</div>';
         }).join('') +
-        '<button class="agregar-rg" data-agregar="' + esc(rb) + '">' + ICO.mas + ' Agregar a ' + esc(rb.toLowerCase()) + '</button></div>';
+        '</div><button class="agregar-rg" data-agregar="' + esc(rb) + '">' + ICO.mas + ' Agregar a ' + esc(rb.toLowerCase()) + '</button></div>';
     }).join('');
-    $$('[data-rg]', caja).forEach(function (b) { b.onclick = function () { abrirEditor(b.dataset.rg); }; });
+    $$('[data-rg]', caja).forEach(enlazarGesto);
+    $$('[data-sac]', caja).forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); sacarRenglon(b.dataset.sac); }; });
+    $$('[data-dup]', caja).forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); duplicarRenglon(b.dataset.dup, false); }; });
     $$('[data-agregar]', caja).forEach(function (b) { b.onclick = function () { agregarRenglon(b.dataset.agregar); }; });
     $$('[data-menurubro]', caja).forEach(function (b) { b.onclick = function () { menuRubro(Number(b.dataset.menurubro)); }; });
+  }
+
+  // ---------- gestos sobre un renglón: tocar = editar · deslizar a la izquierda = duplicar/sacar · agarradera o dedo quieto = arrastrar ----------
+  var abierto = null;   // renglón con las acciones de atrás a la vista
+  function cerrarDeslizado() { if (abierto) { abierto.style.transform = ''; abierto.classList.remove('deslizado'); abierto = null; } }
+  function enlazarGesto(el) {
+    var id = el.dataset.rg;
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirEditor(id); } });
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (e.target.closest('.rg-rapido')) return;
+      var x0 = e.clientX, y0 = e.clientY, modo = null, dx = 0, base = el.classList.contains('deslizado') ? -ANCHO_ACC : 0;
+      var enAgarre = !!e.target.closest('[data-agarre]');
+      var tLargo = null;
+      if (enAgarre) { e.preventDefault(); empezarArrastre(el, e); return; }
+      tLargo = setTimeout(function () { if (!modo) { modo = 'arrastre'; if (navigator.vibrate) navigator.vibrate(15); empezarArrastre(el, e, true); } }, 450);
+      function mover(ev) {
+        var mx = ev.clientX - x0, my = ev.clientY - y0;
+        if (!modo) {
+          if (Math.abs(my) > 8 && Math.abs(my) > Math.abs(mx)) { modo = 'scroll'; clearTimeout(tLargo); return soltar(); }
+          if (Math.abs(mx) > 8) { modo = 'desliza'; clearTimeout(tLargo); if (abierto && abierto !== el) cerrarDeslizado(); el.classList.add('moviendo'); try { el.setPointerCapture(ev.pointerId); } catch (er) { } }
+        }
+        if (modo === 'desliza') { dx = Math.min(0, Math.max(-el.offsetWidth, base + mx)); el.style.transform = 'translateX(' + dx + 'px)'; }
+      }
+      function fin(ev) {
+        clearTimeout(tLargo);
+        soltar();
+        if (modo === 'arrastre' || modo === 'scroll') return;
+        if (modo === 'desliza') {
+          el.classList.remove('moviendo');
+          if (dx < -el.offsetWidth * 0.6) { el.style.transform = 'translateX(-100%)'; setTimeout(function () { sacarRenglon(id); }, 120); return; }
+          if (dx < -ANCHO_ACC / 2) { el.style.transform = 'translateX(' + (-ANCHO_ACC) + 'px)'; el.classList.add('deslizado'); abierto = el; }
+          else { el.style.transform = ''; el.classList.remove('deslizado'); if (abierto === el) abierto = null; }
+          return;
+        }
+        if (ev.type === 'pointercancel') return;
+        if (el.classList.contains('deslizado')) { cerrarDeslizado(); return; }
+        cerrarDeslizado();
+        abrirEditor(id);
+      }
+      function soltar() { el.removeEventListener('pointermove', mover); el.removeEventListener('pointerup', fin); el.removeEventListener('pointercancel', fin); }
+      el.addEventListener('pointermove', mover);
+      el.addEventListener('pointerup', fin);
+      el.addEventListener('pointercancel', fin);
+    });
+  }
+  var ANCHO_ACC = 176;
+
+  /** Arrastrar un renglón (con la agarradera, o manteniendo el dedo quieto): se reordena en vivo, también a otro rubro. */
+  function empezarArrastre(el, e) {
+    cerrarDeslizado();
+    var fila = el.closest('.rg-fila'), id = el.dataset.rg;
+    var r = renglon(id); if (!r || !fila) return;
+    var alto = fila.offsetHeight, rect = fila.getBoundingClientRect();
+    var fantasma = fila.cloneNode(true);
+    fantasma.className = 'rg-fila rg-fantasma';
+    fantasma.style.width = rect.width + 'px'; fantasma.style.left = rect.left + 'px'; fantasma.style.top = rect.top + 'px';
+    document.body.appendChild(fantasma);
+    fila.classList.add('rg-hueco'); fila.style.height = alto + 'px';
+    document.body.classList.add('arrastrando');
+    var offY = e.clientY - rect.top, ultimoY = e.clientY, raf = null;
+    try { el.setPointerCapture(e.pointerId); } catch (er) { }
+    function ubicar(y) {
+      fantasma.style.top = (y - offY) + 'px';
+      var listas = $$('.rg-lista');
+      var destino = null, antesDe = null;
+      for (var i = 0; i < listas.length && !destino; i++) {
+        var l = listas[i], rr = l.closest('.rubro').getBoundingClientRect();
+        if (y < rr.top - 6 || y > rr.bottom + 6) continue;
+        destino = l;
+        var filas = $$('.rg-fila', l).filter(function (f) { return f !== fila; });
+        for (var j = 0; j < filas.length; j++) { var b = filas[j].getBoundingClientRect(); if (y < b.top + b.height / 2) { antesDe = filas[j]; break; } }
+      }
+      if (!destino) return;
+      if (antesDe) { if (fila.nextSibling !== antesDe) destino.insertBefore(fila, antesDe); }
+      else if (fila.parentNode !== destino || fila.nextSibling) destino.appendChild(fila);
+    }
+    function auto() {
+      var limiteAbajo = window.innerHeight - (document.getElementById('barraRes') ? document.getElementById('barraRes').offsetHeight : 0) - 70;
+      var v = ultimoY < 90 ? -12 : ultimoY > limiteAbajo ? 12 : 0;
+      if (v) { window.scrollBy(0, v); ubicar(ultimoY); }
+      raf = requestAnimationFrame(auto);
+    }
+    raf = requestAnimationFrame(auto);
+    function mover(ev) { ev.preventDefault(); ultimoY = ev.clientY; ubicar(ev.clientY); }
+    function fin() {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('pointermove', mover); document.removeEventListener('pointerup', fin); document.removeEventListener('pointercancel', fin);
+      fantasma.remove(); fila.classList.remove('rg-hueco'); fila.style.height = '';
+      document.body.classList.remove('arrastrando');
+      // El orden nuevo sale de cómo quedaron las filas en pantalla.
+      var orden = [], rubroNuevo = r.rubro;
+      $$('.rg-lista').forEach(function (l) { $$('.rg-fila', l).forEach(function (f) { orden.push({ id: f.dataset.fila, rubro: l.dataset.lista }); if (f === fila) rubroNuevo = l.dataset.lista; }); });
+      var antes = H.hoja.renglones.map(function (x) { return x.id + '|' + x.rubro; }).join(',');
+      var despues = orden.map(function (o) { return o.id + '|' + o.rubro; }).join(',');
+      if (antes === despues) { pintarRubros(); return; }
+      guardarFoto();
+      var porId = {}; H.hoja.renglones.forEach(function (x) { porId[x.id] = x; });
+      H.hoja.renglones = orden.map(function (o) { var x = porId[o.id]; x.rubro = o.rubro; return x; });
+      recalcular(); cambio(true);
+      avisarDeshacer(rubroNuevo !== r.rubro ? 'Pasaste “' + (r.concepto || 'el renglón') + '” a ' + rubroNuevo + '.' : 'Renglón movido.');
+    }
+    document.addEventListener('pointermove', mover, { passive: false });
+    document.addEventListener('pointerup', fin);
+    document.addEventListener('pointercancel', fin);
+  }
+
+  /** Aviso abajo con "Deshacer" (sacar, mover, duplicar): no hace falta preguntar antes si se puede volver atrás. */
+  var tSnack;
+  function avisarDeshacer(texto) {
+    var s = document.getElementById('snack');
+    if (!s) { s = document.createElement('div'); s.id = 'snack'; s.className = 'snack'; s.setAttribute('role', 'status'); document.body.appendChild(s); }
+    var marca = H.deshacer.length;
+    s.innerHTML = '<span>' + esc(texto) + '</span><button type="button">' + ICO.deshacer + ' Deshacer</button>';
+    s.hidden = false;
+    $('button', s).onclick = function () {
+      s.hidden = true;
+      if (!H || H.deshacer.length !== marca) { toast('Ya hiciste otro cambio después: usá la flecha ↶ de arriba.'); return; }
+      deshacer();
+    };
+    clearTimeout(tSnack); tSnack = setTimeout(function () { s.hidden = true; }, 7000);
+  }
+  function ocultarSnack() { var s = document.getElementById('snack'); if (s) s.hidden = true; }
+
+  function sacarRenglon(id) {
+    var r = renglon(id); if (!r) return;
+    guardarFoto();
+    H.hoja.renglones.splice(H.hoja.renglones.indexOf(r), 1);
+    abierto = null;
+    if (H.editando === id) cerrarEditor(true);
+    recalcular(); cambio(true);
+    avisarDeshacer('Sacaste “' + (r.concepto || 'un renglón sin nombre') + '”.');
+  }
+  function duplicarRenglon(id, abrir) {
+    var r = renglon(id); if (!r) return;
+    guardarFoto();
+    var c = copia(r); c.id = nuevoId(); c.concepto = (r.concepto || 'Renglón') + ' (copia)'; delete c._nuevo;
+    H.hoja.renglones.splice(H.hoja.renglones.indexOf(r) + 1, 0, c);
+    abierto = null;
+    H.resaltar = c.id;
+    recalcular(); cambio(true);
+    if (abrir) abrirEditor(c.id); else avisarDeshacer('Duplicaste “' + (r.concepto || 'el renglón') + '”.');
+    setTimeout(function () { if (H && H.resaltar === c.id) { H.resaltar = null; var b = $('[data-rg="' + c.id + '"]'); if (b) b.classList.remove('resaltado'); } }, 1500);
   }
 
   function menuRubro(i) {
     var caja = $('[data-menu-rubro="' + i + '"]'), rb = H.hoja.rubros[i];
     if (caja.innerHTML) { caja.innerHTML = ''; return; }
-    var vacio = !H.hoja.renglones.some(function (r) { return r.rubro === rb; });
+    var cuantos = H.hoja.renglones.filter(function (r) { return r.rubro === rb; }).length, vacio = !cuantos;
     caja.innerHTML = '<div class="menu-inline"><label class="campo"><span>Nombre del rubro</span><input value="' + esc(rb) + '" data-nombre-rubro maxlength="60"></label>' +
       '<div class="botones"><button class="btn chico" data-subir' + (i ? '' : ' disabled') + '>' + ICONO.arriba + ' Subir</button><button class="btn chico" data-bajar' + (i < H.hoja.rubros.length - 1 ? '' : ' disabled') + '>' + ICONO.abajo + ' Bajar</button>' +
-      (vacio ? '<button class="btn chico peligro" data-sacar>' + ICONO.tacho + ' Sacar rubro</button>' : '') + '<button class="btn chico primario" data-listo>Listo</button></div>' +
-      (vacio ? '' : '<p class="nota">Para sacar el rubro, primero sacá o mové sus renglones.</p>') + '</div>';
+      '<button class="btn chico peligro" data-sacar>' + ICONO.tacho + (vacio ? ' Sacar rubro' : ' Sacar rubro y sus ' + cuantos + (cuantos === 1 ? ' renglón' : ' renglones')) + '</button><button class="btn chico primario" data-listo>Listo</button></div></div>';
     var inp = $('[data-nombre-rubro]', caja);
     $('[data-listo]', caja).onclick = function () {
       var nuevo = inp.value.trim();
@@ -379,7 +536,13 @@ window.PresuHoja = function (P) {
     var mover = function (d) { guardarFoto(); var a = H.hoja.rubros; var t = a[i]; a[i] = a[i + d]; a[i + d] = t; recalcular(); cambio(true); };
     if ($('[data-subir]', caja)) $('[data-subir]', caja).onclick = function () { mover(-1); };
     if ($('[data-bajar]', caja)) $('[data-bajar]', caja).onclick = function () { mover(1); };
-    if ($('[data-sacar]', caja)) $('[data-sacar]', caja).onclick = function () { guardarFoto(); H.hoja.rubros.splice(i, 1); recalcular(); cambio(true); };
+    $('[data-sacar]', caja).onclick = function () {
+      guardarFoto();
+      H.hoja.rubros.splice(i, 1);
+      H.hoja.renglones = H.hoja.renglones.filter(function (r) { return r.rubro !== rb; });
+      recalcular(); cambio(true);
+      avisarDeshacer('Sacaste el rubro ' + rb + (vacio ? '.' : ' y sus ' + cuantos + (cuantos === 1 ? ' renglón.' : ' renglones.')));
+    };
   }
 
   function agregarRubro() {
@@ -428,6 +591,7 @@ window.PresuHoja = function (P) {
   function abrirEditor(id, nuevo) {
     var r = renglon(id); if (!r) return;
     H.editando = id;
+    H.totalAlAbrir = H.res.total.porUnidad;
     var capa = document.getElementById('capaEditor');
     if (!capa) { capa = document.createElement('div'); capa.id = 'capaEditor'; capa.className = 'capa-editor'; document.body.appendChild(capa); }
     capa.hidden = false;
@@ -441,7 +605,7 @@ window.PresuHoja = function (P) {
     var formas = MOTOR_FORMAS, f = r.fuente || {};
     var esSupuesto = f.tipo === 'supuesto';
     capa.innerHTML = '<div class="editor" role="dialog" aria-label="Renglón">' +
-      '<div class="editor-cab"><b>' + (r._nuevo ? 'Renglón nuevo' : 'Renglón') + '</b><button class="barra-btn" data-cerrar aria-label="Cerrar">' + ICO.cerrar + '</button></div>' +
+      '<div class="editor-cab"><b>' + (r._nuevo ? 'Renglón nuevo' : 'Renglón') + '</b><span class="ed-total" data-edtotal></span><button class="barra-btn" data-cerrar aria-label="Cerrar">' + ICO.cerrar + '</button></div>' +
       '<div class="editor-cuerpo">' +
       '<label class="campo"><span>Qué es</span><div class="con-lupa"><input data-e="concepto" value="' + esc(r.concepto) + '" placeholder="Ej.: Rodillo neumático" maxlength="120">' +
       '<button class="btn chico" data-lupa type="button">' + ICONO.lupa + ' Precios</button></div></label>' +
@@ -460,7 +624,7 @@ window.PresuHoja = function (P) {
       '<label class="campo"><span>Nota <span class="opc">(opcional)</span></span><textarea data-e="nota" maxlength="500">' + esc(r.nota || '') + '</textarea></label>' +
       '<div class="botones"><button class="btn chico" data-mover="-1" type="button">' + ICONO.arriba + ' Subir</button><button class="btn chico" data-mover="1" type="button">' + ICONO.abajo + ' Bajar</button>' +
       '<button class="btn chico" data-duplicar type="button">' + ICO.copiar + ' Duplicar</button><button class="btn chico peligro" data-sacar type="button">' + ICONO.tacho + ' Sacar</button></div>' +
-      '<div data-confirmar-sacar></div>' +
+      '<p class="nota">En la lista también podés arrastrar el renglón desde ' + ICO.agarre.replace('class="i"', 'class="i en-texto"') + ' o deslizarlo a la izquierda para sacarlo.</p>' +
       '</div><div class="editor-pie"><button class="btn primario" data-cerrar>Listo</button></div></div>';
     pintarVivo();
     enlazarEditor(capa, r);
@@ -506,6 +670,11 @@ window.PresuHoja = function (P) {
   }
 
   function pintarVivo() {
+    var tot = $('[data-edtotal]');
+    if (tot) {
+      var ahora = H.res.total.porUnidad, dif = ahora - (H.totalAlAbrir || 0);
+      tot.innerHTML = 'Total <b>' + pesos(ahora) + '/' + esc(unidad()) + '</b>' + (Math.abs(dif) >= 0.5 ? ' <span class="ed-dif">' + (dif > 0 ? '▲ +' : '▼ −') + pesos(Math.abs(dif)).replace('$ ', '$') + '</span>' : '');
+    }
     var caja = $('[data-vivo]'); if (!caja) return;
     var x = resDe(H.editando);
     caja.innerHTML = x.error ? '<div class="aviso error">' + ICONO.alerta + '<div>' + esc(x.error) + '</div></div>' :
@@ -569,18 +738,8 @@ window.PresuHoja = function (P) {
     var conf = $('[data-confirmar]', capa);
     if (conf) conf.onclick = function () { guardarFoto(); r.confirmado = true; pintarEditor(); recalcular(); cambio(); toast('Confirmado.', 'ok'); };
     $$('[data-mover]', capa).forEach(function (b) { b.onclick = function () { moverRenglon(r, Number(b.dataset.mover)); }; });
-    $('[data-duplicar]', capa).onclick = function () {
-      guardarFoto();
-      var c = copia(r); c.id = nuevoId(); c.concepto = r.concepto + ' (copia)'; delete c._nuevo;
-      H.hoja.renglones.splice(H.hoja.renglones.indexOf(r) + 1, 0, c);
-      recalcular(); cambio(true); abrirEditor(c.id); toast('Renglón duplicado.', 'ok');
-    };
-    $('[data-sacar]', capa).onclick = function () {
-      var caja = $('[data-confirmar-sacar]', capa);
-      caja.innerHTML = '<div class="confirmar-inline">¿Sacar “' + esc(r.concepto || 'este renglón') + '”? Se puede deshacer.<div class="botones"><button class="btn" data-no type="button">No</button><button class="btn peligro lleno" data-si type="button">Sacar</button></div></div>';
-      $('[data-no]', caja).onclick = function () { caja.innerHTML = ''; };
-      $('[data-si]', caja).onclick = function () { guardarFoto(); H.hoja.renglones.splice(H.hoja.renglones.indexOf(r), 1); cerrarEditor(true); recalcular(); cambio(true); toast('Renglón sacado. Podés deshacerlo.'); };
-    };
+    $('[data-duplicar]', capa).onclick = function () { duplicarRenglon(r.id, true); toast('Renglón duplicado: estás editando la copia.', 'ok'); };
+    $('[data-sacar]', capa).onclick = function () { sacarRenglon(r.id); };
   }
 
   function moverRenglon(r, d) {
@@ -591,6 +750,8 @@ window.PresuHoja = function (P) {
     guardarFoto();
     lista[i] = lista[destino]; lista[destino] = r;
     recalcular(); cambio(true);
+    var pos = mismos.indexOf(destino) + 1;
+    toast('Ahora es el ' + pos + '.º de ' + mismos.length + ' en ' + r.rubro + '.');
   }
 
   /** A qué forma de cálculo corresponde un precio de la memoria según su unidad; null si no encaja en esta hoja. */
@@ -658,14 +819,19 @@ window.PresuHoja = function (P) {
       '<div class="br-k">' + H.res.conK.map(function (k) { return '<span class="k-chip"><small>k ' + corto(k.k) + '</small><b>' + pesos(k.porUnidad) + '</b></span>'; }).join('') + '</div>' +
       (H.desglose ? '<div class="br-desglose"><div class="segmento seg3"><button data-vista="unidad" class="' + (vista === 'unidad' ? 'sel' : '') + '">Por ' + esc(u) + '</button>' +
         '<button data-vista="m2" class="' + (vista === 'm2' ? 'sel' : '') + '"' + (t.porM2 == null ? ' disabled' : '') + '>Por m²</button><button data-vista="mes" class="' + (vista === 'mes' ? 'sel' : '') + '">Por mes</button></div>' +
-        '<table class="desglose">' + H.res.rubros.map(function (r) {
+        '<table class="desglose"><thead><tr><th></th><th class="num">$ ' + esc(suf.replace('/', 'por ')) + '</th><th class="num inc">Incide</th></tr></thead><tbody>' + H.res.rubros.map(function (r) {
           var f = t.porUnidad ? r.subtotal / t.porUnidad : 0;
           return '<tr><td>' + esc(r.rubro) + '</td><td class="num">' + pesos(val(t) == null ? null : val(t) * f) + '</td><td class="num inc">' + F(r.incidencia, 1) + ' %</td></tr>';
-        }).join('') + '<tr class="tot"><td>Costo directo</td><td class="num">' + pesos(val(t)) + '</td><td class="num">' + esc(suf) + '</td></tr>' +
-        H.res.conK.map(function (k) { return '<tr class="conk"><td>Con k ' + corto(k.k) + '</td><td class="num">' + pesos(val(k)) + '</td><td></td></tr>'; }).join('') + '</table>' +
-        '<div class="ks"><span>k que se muestran:</span>' + [0, 1, 2].map(function (i) { return '<input inputmode="decimal" data-k="' + i + '" value="' + esc(deCampo(ks[i])) + '" aria-label="k ' + (i + 1) + '">'; }).join('') + '</div>' +
+        }).join('') + '<tr class="tot"><td>Costo directo</td><td class="num">' + pesos(val(t)) + '</td><td class="num inc">100 %</td></tr>' +
+        H.res.conK.map(function (k) { return '<tr class="conk"><td>Con k ' + corto(k.k) + '</td><td class="num">' + pesos(val(k)) + '</td><td></td></tr>'; }).join('') + '</tbody></table>' +
+        '<div class="ks"><span>Cambiar los k:</span>' + [0, 1, 2].map(function (i) { return '<input inputmode="decimal" data-k="' + i + '" value="' + esc(deCampo(ks[i])) + '" aria-label="k ' + (i + 1) + '">'; }).join('') + '</div>' +
         (t.porMes ? '<p class="nota">Al mes: ' + pesos(t.porMes) + ' de costo directo.</p>' : '') + '</div>' : '');
     $('#brToggle', barra).onclick = function () { H.desglose = !H.desglose; pintarBarra(); };
+    // Con el desglose abierto, la hoja queda atrás oscurecida; tocarla lo cierra.
+    var fondo = document.getElementById('fondoDesglose');
+    if (H.desglose && !fondo) { fondo = document.createElement('div'); fondo.id = 'fondoDesglose'; fondo.className = 'fondo-desglose'; fondo.onclick = function () { if (H) { H.desglose = false; pintarBarra(); } }; document.body.appendChild(fondo); }
+    if (!H.desglose && fondo) fondo.remove();
+    medirBarra();
     $$('[data-vista]', barra).forEach(function (b) { b.onclick = function () { H.vista = b.dataset.vista; pintarBarra(); }; });
     $$('[data-k]', barra).forEach(function (inp) {
       inp.addEventListener('focus', foto);
@@ -729,6 +895,7 @@ window.PresuHoja = function (P) {
     });
   }
   window.addEventListener('online', function () { if (H && H.estado === 'sinred') guardar(); });
+  window.addEventListener('resize', function () { if (H) medirBarra(); });
   window.addEventListener('beforeunload', function () { if (H && H.sucio) guardarLocal(); });
 
   function pintarEstado() {
@@ -753,6 +920,12 @@ window.PresuHoja = function (P) {
         '<div class="botones"><button class="btn chico" data-recargar>Recargar (pierdo lo mío)</button><button class="btn chico primario" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
       $('[data-recargar]', c).onclick = function () { try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } var id = H.id; H = null; pantallaHoja(id); };
       $('[data-aparte]', c).onclick = function () { guardarAparte({ hoja: limpio(H.hoja), nombre: H.nombre, rubro: H.rubro }, this); };
+      return;
+    }
+    if (H.costeo.esPlantilla && H.estado !== 'error') {
+      c.innerHTML = '<div class="aviso info aviso-plantilla">' + ICO.plantilla + '<div><b>Es una plantilla.</b> Lo que cambies acá lo ven todos al arrancar con ella.' +
+        '<div class="botones"><button class="btn chico primario" data-usarpl>' + ICO.copiar + ' Hacer un costeo con esta plantilla</button></div></div></div>';
+      $('[data-usarpl]', c).onclick = function () { var b = this; enviarYLuego(function () { crear({ desde: 'costeo', id: H.id }, b); }); };
       return;
     }
     if (H.estado === 'error') {
@@ -835,11 +1008,187 @@ window.PresuHoja = function (P) {
     });
   }
 
+  // ======================= CLAUDE AL COSTADO =======================
+  // Claude cambia la hoja en el servidor y devuelve una lista de cambios {antes, despues}. Acá se aplican sobre la hoja
+  // que está en pantalla (aunque la persona haya tocado algo mientras esperaba) y el guardado automático los manda.
+  var SUGERENCIAS = ['¿Qué renglón pesa más?', '¿Qué falta confirmar?', 'Explicame cómo sale el flete', 'Poné dos rodillos en vez de uno'];
+
+  /** Alto de la barra de resultados → variable CSS, para que el chat y el botón de Claude queden justo encima. */
+  function medirBarra() {
+    var b = document.getElementById('barraRes');
+    if (b) document.documentElement.style.setProperty('--res-h', (H && H.desglose ? b.querySelector('.br-main').offsetHeight + b.querySelector('.br-k').offsetHeight : b.offsetHeight) + 'px');
+  }
+
+  function botonClaude() {
+    var b = document.getElementById('btnClaude');
+    if (!b) { b = document.createElement('button'); b.id = 'btnClaude'; b.className = 'btn-claude'; b.type = 'button'; document.body.appendChild(b); }
+    b.innerHTML = ICO.chispa + '<span>Claude</span>';
+    b.setAttribute('aria-label', 'Hablar con Claude sobre esta hoja');
+    b.onclick = function () { abrirChat(); };
+    b.hidden = !!(H && H.chat && H.chat.abierto);
+  }
+
+  function abrirChat() {
+    if (!H) return;
+    H.chat = H.chat || { mensajes: [], cargado: false, enviando: false, restantes: null };
+    H.chat.abierto = true;
+    document.body.classList.add('con-chat');
+    var p = document.getElementById('chatPanel');
+    if (!p) { p = document.createElement('aside'); p.id = 'chatPanel'; p.className = 'chat'; p.setAttribute('aria-label', 'Claude'); document.body.appendChild(p); }
+    p.hidden = false;
+    p.innerHTML = '<div class="chat-cab">' + ICO.chispa + '<b>Claude</b><span class="chat-sub" data-restan></span><button class="barra-btn" data-cerrarchat aria-label="Cerrar el chat">' + ICO.cerrar + '</button></div>' +
+      '<div class="chat-msgs" data-msgs></div>' +
+      '<form class="chat-pie" data-form><textarea data-txt rows="1" maxlength="2000" placeholder="Pedile algo: “la terminadora sale 11 M por mes”"></textarea>' +
+      '<button class="btn primario chat-enviar" data-enviar aria-label="Mandar">' + ICO.enviar + '</button></form>';
+    $('[data-cerrarchat]', p).onclick = cerrarChat;
+    var txt = $('[data-txt]', p);
+    txt.addEventListener('input', function () { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight, 120) + 'px'; });
+    txt.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); mandarChat(); } });
+    $('[data-form]', p).onsubmit = function (e) { e.preventDefault(); mandarChat(); };
+    botonClaude();
+    pintarChat();
+    if (!H.chat.cargado) {
+      var hoja = H;
+      api('chatHistorial', { id: H.id }).then(function (r) {
+        if (H !== hoja) return;
+        H.chat.cargado = true; H.chat.restantes = r.restantes;
+        H.chat.mensajes = r.mensajes.map(function (m) { return { rol: m.rol, texto: m.texto, cambios: m.cambios || [], viejo: true, usuario: m.usuario }; }).concat(H.chat.mensajes);
+        pintarChat();
+      }).catch(function () { H.chat.cargado = true; pintarChat(); });
+    }
+    if (window.innerWidth >= 1100 || !('ontouchstart' in window)) setTimeout(function () { txt.focus(); }, 50);
+  }
+  function cerrarChat() {
+    if (H && H.chat) H.chat.abierto = false;
+    document.body.classList.remove('con-chat');
+    var p = document.getElementById('chatPanel'); if (p) p.hidden = true;
+    botonClaude();
+  }
+
+  function textoClaude(t) {
+    return esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/^[-•] /gm, '• ').replace(/\n/g, '<br>');
+  }
+  function pintarChat() {
+    var p = document.getElementById('chatPanel'); if (!p || !H || !H.chat) return;
+    var c = H.chat, caja = $('[data-msgs]', p);
+    $('[data-restan]', p).textContent = c.restantes != null && c.restantes < 30 ? 'te quedan ' + c.restantes + ' mensajes hoy' : 'cambia la hoja por vos';
+    var html = '';
+    if (!c.mensajes.length) {
+      html = '<div class="chat-vacio"><p>Pedile cambios como se los pedirías a un compañero: <i>“sacá la camioneta”</i>, <i>“el flete sale 850 mil con 26 t”</i>, <i>“¿y con 2 rodillos?”</i>.</p>' +
+        '<p class="nota">Las cuentas las hace siempre la hoja. Lo que Claude supone queda marcado <span class="badge-supuesto">supuesto</span> hasta que alguien lo confirme.</p>' +
+        '<div class="chat-sug">' + SUGERENCIAS.map(function (s) { return '<button type="button" data-sug>' + esc(s) + '</button>'; }).join('') + '</div></div>';
+    }
+    html += c.mensajes.map(function (m, i) {
+      if (m.rol === 'persona') return '<div class="msg msg-yo">' + esc(m.texto).replace(/\n/g, '<br>') + '</div>';
+      if (m.rol === 'error') return '<div class="msg msg-error">' + ICONO.alerta + '<div>' + esc(m.texto) + '<br><button class="btn texto" data-reintentar="' + i + '">Probar de nuevo</button></div></div>';
+      var cs = (m.cambios || []).filter(function (x) { return !x.interno; });
+      var vivos = !m.viejo;
+      return '<div class="msg msg-claude"><div>' + textoClaude(m.texto) + '</div>' +
+        (cs.length ? '<div class="cambios">' + cs.map(function (x) {
+          var j = m.cambios.indexOf(x);
+          return '<div class="cambio' + (x._deshecho ? ' deshecho' : '') + '"><span>' + esc(x.texto) + '</span>' +
+            (vivos ? '<button type="button" class="btn texto" data-cambio="' + i + ':' + j + '">' + (x._deshecho ? 'Volver a poner' : 'Deshacer') + '</button>' : '') + '</div>';
+        }).join('') + (vivos && cs.length > 1 ? '<button type="button" class="btn texto deshacer-todo" data-todos="' + i + '">' + (cs.every(function (x) { return x._deshecho; }) ? 'Volver a poner todo' : 'Deshacer todo') + '</button>' : '') + '</div>' : '') + '</div>';
+    }).join('');
+    if (c.enviando) html += '<div class="msg msg-claude pensando"><span class="puntitos"><i></i><i></i><i></i></span> Claude está pensando…</div>';
+    caja.innerHTML = html;
+    $$('[data-sug]', caja).forEach(function (b) { b.onclick = function () { $('[data-txt]', p).value = b.textContent; mandarChat(); }; });
+    $$('[data-cambio]', caja).forEach(function (b) { b.onclick = function () { var k = b.dataset.cambio.split(':'); alternarCambios(Number(k[0]), [Number(k[1])]); }; });
+    $$('[data-todos]', caja).forEach(function (b) {
+      b.onclick = function () {
+        var m = c.mensajes[Number(b.dataset.todos)];
+        var cs = m.cambios.map(function (x, j) { return j; });
+        var todosDeshechos = m.cambios.every(function (x) { return x._deshecho || x.interno; });
+        alternarCambios(Number(b.dataset.todos), cs.filter(function (j) { return !!m.cambios[j]._deshecho === todosDeshechos; }));
+      };
+    });
+    $$('[data-reintentar]', caja).forEach(function (b) {
+      b.onclick = function () { var m = c.mensajes[Number(b.dataset.reintentar)]; c.mensajes.splice(Number(b.dataset.reintentar), 1); $('[data-txt]', p).value = m.pedido || ''; mandarChat(); };
+    });
+    caja.scrollTop = caja.scrollHeight;
+    $('[data-enviar]', p).disabled = !!c.enviando;
+  }
+
+  function mandarChat() {
+    var p = document.getElementById('chatPanel'); if (!p || !H) return;
+    var txt = $('[data-txt]', p), texto = txt.value.trim();
+    if (!texto || H.chat.enviando) return;
+    var hoja = H, c = H.chat;
+    c.mensajes.push({ rol: 'persona', texto: texto });
+    c.enviando = true; txt.value = ''; txt.style.height = '';
+    pintarChat();
+    api('chatCosteo', { id: H.id, hoja: limpio(H.hoja), texto: texto }, true).then(function (r) {
+      c.enviando = false; c.restantes = r.restantes;
+      var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [] };
+      c.mensajes.push(m);
+      if (H !== hoja) return;
+      if (m.cambios.length) {
+        guardarFoto();
+        m.cambios.forEach(function (x) { aplicarCambio(x, 'despues'); });
+        resaltarCambios(m.cambios);
+        recalcular(); cambio(true);
+      }
+      pintarChat();
+    }).catch(function (e) {
+      c.enviando = false;
+      c.mensajes.push({ rol: 'error', texto: (e && e.error) || 'No pude hablar con Claude.', pedido: texto });
+      if (H === hoja) pintarChat();
+    });
+  }
+
+  /** Aplica un cambio de Claude sobre la hoja en pantalla. lado = 'despues' (aplicar) o 'antes' (deshacer). */
+  function aplicarCambio(x, lado) {
+    var h = H.hoja, val = x[lado] === undefined ? null : x[lado];
+    if (x.tipo === 'dato') { h.datos[x.campo] = copia(val === null ? '' : val); return; }
+    if (x.tipo === 'rubros') {
+      h.rubros = copia(val || []); return;   // los rubros que usen los renglones y falten los vuelve a poner pintarRubros
+    }
+    if (x.tipo !== 'renglon') return;
+    var i = h.renglones.findIndex(function (r) { return r.id === x.id; });
+    if (lado === 'despues') x._iAntes = i;
+    if (i >= 0) h.renglones.splice(i, 1);
+    if (!val) return;
+    var donde = lado === 'despues' ? (x.indice >= 0 ? x.indice : i) : x._iAntes;
+    if (donde == null || donde < 0 || donde > h.renglones.length) donde = h.renglones.length;
+    h.renglones.splice(donde, 0, copia(val));
+    if (h.rubros.indexOf(val.rubro) < 0) h.rubros.push(val.rubro);
+  }
+
+  /** Deshacer / volver a poner cambios de un mensaje de Claude (uno o varios). */
+  function alternarCambios(iMsg, idx) {
+    var m = H.chat.mensajes[iMsg]; if (!m || !idx.length) return;
+    guardarFoto();
+    var deshacerlos = !m.cambios[idx[0]]._deshecho;
+    var lista = idx.slice().sort(function (a, b) { return a - b; });
+    if (deshacerlos) lista.reverse();
+    // Si se deshace un renombre de rubro, también sus renglones (van marcados "interno" a continuación).
+    var extra = [];
+    lista.forEach(function (j) {
+      if (m.cambios[j].tipo !== 'rubros') return;
+      for (var k = j + 1; k < m.cambios.length && m.cambios[k].interno; k++) if (lista.indexOf(k) < 0) extra.push(k);
+    });
+    lista = lista.concat(extra);
+    lista.forEach(function (j) { var x = m.cambios[j]; if (!!x._deshecho === deshacerlos) return; aplicarCambio(x, deshacerlos ? 'antes' : 'despues'); x._deshecho = deshacerlos; });
+    resaltarCambios(lista.map(function (j) { return m.cambios[j]; }));
+    recalcular(); cambio(true);
+    pintarChat();
+    toast(deshacerlos ? 'Deshecho.' : 'Vuelto a poner.');
+  }
+
+  function resaltarCambios(cs) {
+    H.resaltarVarios = {};
+    cs.forEach(function (x) { if (x.tipo === 'renglon' && x.id) H.resaltarVarios[x.id] = true; });
+    if (cs.some(function (x) { return x.tipo === 'dato'; })) { var d = $('#datosObra'); if (d) { d.classList.add('resaltado'); setTimeout(function () { d.classList.remove('resaltado'); }, 2500); } }
+    clearTimeout(resaltarCambios.t);
+    resaltarCambios.t = setTimeout(function () { if (H) { H.resaltarVarios = null; $$('.rg.resaltado').forEach(function (b) { b.classList.remove('resaltado'); }); } }, 2500);
+  }
+
   /** Al salir de la hoja: manda lo pendiente y saca la barra y el editor. */
   function salir() {
     var barra = document.getElementById('barraRes'); if (barra) barra.remove();
     var capa = document.getElementById('capaEditor'); if (capa) { capa.remove(); }
-    document.body.classList.remove('con-barra-res', 'con-capa');
+    ['fondoDesglose', 'snack', 'chatPanel', 'btnClaude'].forEach(function (x) { var e = document.getElementById(x); if (e) e.remove(); });
+    document.body.classList.remove('con-barra-res', 'con-capa', 'con-chat', 'arrastrando');
     clearTimeout(tGuardar);
     if (H && H.sucio) { guardarLocal(H); guardar(H); }
     H = null;
