@@ -225,7 +225,9 @@ window.PresuHoja = function (P) {
     // ¿Quedaron cambios en este celular sin mandar?
     var pend = null; try { pend = JSON.parse(localStorage.getItem(CLAVE(id)) || 'null'); } catch (e) { pend = null; }
     if (pend && pend.hoja) {
-      if (String(pend.modificado) === String(H.modificado)) {
+      var mismoPropio = H.esEscenario && pend.base && String(pend.modificado).split('.')[0] === String(H.modificado).split('.')[0];
+      if (String(pend.modificado) === String(H.modificado) || mismoPropio) {
+        if (mismoPropio) { H.base = pend.base; H.modificado = pend.modificado; }   // solo se movió la base: al mandar, el servidor junta
         H.hoja = pend.hoja; if (pend.nombre) H.nombre = pend.nombre; if (pend.rubro !== undefined) H.rubro = pend.rubro; H.sucio = true;
         toast('Recuperé los cambios que quedaron en este celular. Se mandan ahora.', 'ok');
       } else H.conflictoPendiente = pend;
@@ -886,20 +888,22 @@ window.PresuHoja = function (P) {
     actualizarBotonesDeshacer();
     programarGuardado(inmediato ? 400 : 1500);
   }
-  function programarGuardado(ms) { clearTimeout(tGuardar); tGuardar = setTimeout(guardar, ms); }
+  function programarGuardado(ms) { clearTimeout(tGuardar); tGuardar = setTimeout(function () { guardar(); }, ms); }
   function guardarLocal(h) {
     h = h || H;
-    try { localStorage.setItem(CLAVE(h.id), JSON.stringify({ modificado: h.modificado, hoja: limpio(h.hoja), antes: h.guardada, nombre: h.nombre, rubro: h.rubro, cuando: new Date().toISOString() })); } catch (e) { /* sin lugar: igual se intenta mandar */ }
+    // En un escenario se guarda también la base de la que partió: si al volver la base cambió, se junta en vez de chocar.
+    try { localStorage.setItem(CLAVE(h.id), JSON.stringify({ modificado: h.modificado, hoja: limpio(h.hoja), antes: h.guardada, nombre: h.nombre, rubro: h.rubro, base: h.esEscenario ? h.base : null, cuando: new Date().toISOString() })); } catch (e) { /* sin lugar: igual se intenta mandar */ }
   }
   function limpio(hoja) { var h = copia(hoja); h.renglones.forEach(function (r) { delete r._nuevo; }); return h; }
   /** Manda la hoja h (por defecto la abierta). Sigue funcionando aunque la persona ya haya salido de la hoja. */
-  function guardar(h) {
+  function guardar(h, conBase) {
     h = h || H;
     if (!h || !h.sucio || h.guardando || h.estado === 'conflicto') return;
     var enviado = estadoActual(h);
     h.guardando = true; h.estado = 'guardando'; pintarEstado();
     var pl = { id: h.id, modificado: h.modificado, hoja: limpio(h.hoja), rubro: h.rubro, dispositivo: dispositivo() };
-    if (h.costeo && h.costeo.escenarioDe && h.base) pl.baseAntes = h.base;
+    // La base de la que partió viaja solo si hace falta (la base cambió): así cada guardado del celular es liviano.
+    if (conBase && h.costeo && h.costeo.escenarioDe && h.base) pl.baseAntes = h.base;
     if (String(h.nombre || '').trim()) pl.nombre = h.nombre.trim();
     api('guardarCosteo', pl).then(function (r) {
       h.guardando = false;
@@ -925,6 +929,7 @@ window.PresuHoja = function (P) {
       S.costeos = null;
     }).catch(function (e) {
       h.guardando = false;
+      if (e && e.conflicto && !conBase && h.costeo && h.costeo.escenarioDe && h.base) { guardar(h, true); return; }   // puede ser solo la base: se prueba juntando
       if (e && e.conflicto) { h.estado = 'conflicto'; h.mensajeConflicto = e.error; }
       else if (e && e.error && /conexión|señal/i.test(e.error)) { h.estado = 'sinred'; clearTimeout(h.tReintento); h.tReintento = setTimeout(function () { guardar(h); }, 20000); }
       else { h.estado = 'error'; h.mensajeError = (e && e.error) || 'No se pudo guardar.'; }
