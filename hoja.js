@@ -220,7 +220,8 @@ window.PresuHoja = function (P) {
     H = { id: id, costeo: c.costeo, hoja: c.hoja, modificado: c.costeo.modificado, nombre: esEsc ? c.costeo.nombreEscenario : c.costeo.nombre, rubro: c.costeo.rubro,
       sucio: false, guardando: false, estado: 'guardado', deshacer: [], rehacer: [], datosAbiertos: !c.hoja.renglones.length, vista: 'unidad',
       desglose: false, editando: null, conflictoPendiente: null, chat: CHATS[famId] || null,
-      esEscenario: esEsc, famId: famId, familia: c.familia || [], base: c.base ? c.base.hoja : null };
+      esEscenario: esEsc, famId: famId, familia: c.familia || [], base: c.base ? c.base.hoja : null,
+      guardada: copia(c.hoja) };   // la última hoja que tiene el servidor: de ahí parten los cambios propios
     // ¿Quedaron cambios en este celular sin mandar?
     var pend = null; try { pend = JSON.parse(localStorage.getItem(CLAVE(id)) || 'null'); } catch (e) { pend = null; }
     if (pend && pend.hoja) {
@@ -885,7 +886,7 @@ window.PresuHoja = function (P) {
   function programarGuardado(ms) { clearTimeout(tGuardar); tGuardar = setTimeout(guardar, ms); }
   function guardarLocal(h) {
     h = h || H;
-    try { localStorage.setItem(CLAVE(h.id), JSON.stringify({ modificado: h.modificado, hoja: limpio(h.hoja), nombre: h.nombre, rubro: h.rubro, cuando: new Date().toISOString() })); } catch (e) { /* sin lugar: igual se intenta mandar */ }
+    try { localStorage.setItem(CLAVE(h.id), JSON.stringify({ modificado: h.modificado, hoja: limpio(h.hoja), antes: h.guardada, nombre: h.nombre, rubro: h.rubro, cuando: new Date().toISOString() })); } catch (e) { /* sin lugar: igual se intenta mandar */ }
   }
   function limpio(hoja) { var h = copia(hoja); h.renglones.forEach(function (r) { delete r._nuevo; }); return h; }
   /** Manda la hoja h (por defecto la abierta). Sigue funcionando aunque la persona ya haya salido de la hoja. */
@@ -900,6 +901,7 @@ window.PresuHoja = function (P) {
       h.guardando = false;
       h.modificado = r.costeo.modificado;
       h.costeo = r.costeo;
+      h.guardada = pl.hoja;
       if (r.familia) h.familia = r.familia;
       if (r.base) h.base = r.base.hoja;
       if (estadoActual(h) === enviado) { h.sucio = false; h.estado = 'guardado'; try { localStorage.removeItem(CLAVE(h.id)); } catch (e) { } }
@@ -943,7 +945,7 @@ window.PresuHoja = function (P) {
         '<button class="btn chico" data-aparte>Guardar lo mío como hoja aparte</button></div></div></div>';
       $('[data-recargar]', c).onclick = function () { try { localStorage.removeItem(CLAVE(H.id)); } catch (e) { } var id = H.id; H = null; pantallaHoja(id); };
       $('[data-aparte]', c).onclick = function () { guardarAparte({ hoja: limpio(H.hoja), nombre: H.nombre, rubro: H.rubro }, this); };
-      if ($('[data-comoesc]', c)) $('[data-comoesc]', c).onclick = function () { guardarComoEscenario({ hoja: limpio(H.hoja) }, this); };
+      if ($('[data-comoesc]', c)) $('[data-comoesc]', c).onclick = function () { guardarComoEscenario({ hoja: limpio(H.hoja), antes: H.guardada }, this); };
       return;
     }
     if (H.costeo.esPlantilla && H.estado !== 'error') {
@@ -984,8 +986,8 @@ window.PresuHoja = function (P) {
       '<button class="btn" data-plantilla>' + ICO.plantilla + ' Guardar como plantilla</button>' +
       '<button class="btn peligro" data-borrar>' + ICONO.tacho + (H.esEscenario ? ' Sacar este escenario' : ' Borrar esta hoja') + '</button></div><div data-sub></div></div>';
     if ($('[data-elegir]', c)) $('[data-elegir]', c).onclick = function () {
-      var b = this; P.ocupado(b, true, 'Eligiendo…');
-      api('elegirEscenario', { id: H.id }).then(function (r) { H.familia = r.familia; c.innerHTML = ''; pintarEscenarios(); toast('Elegido: “' + H.nombre + '”. Es el que va a usar el presupuesto.', 'ok'); }).catch(function (e) { P.ocupado(b, false); fallo(e); });
+      var b = this, h = H; P.ocupado(b, true, 'Eligiendo…');
+      api('elegirEscenario', { id: h.id }).then(function (r) { h.familia = r.familia; S.costeos = null; if (H !== h) return; c.innerHTML = ''; pintarEscenarios(); toast('Elegido: “' + h.nombre + '”. Es el que va a usar el presupuesto.', 'ok'); }).catch(function (e) { P.ocupado(b, false); fallo(e); });
     };
     if ($('[data-separar]', c)) $('[data-separar]', c).onclick = function () {
       var b = this; enviarYLuego(function () {
@@ -1022,10 +1024,19 @@ window.PresuHoja = function (P) {
     };
   }
   /** Manda lo pendiente y después corre fn (para no duplicar ni guardar como plantilla una versión vieja). */
-  function enviarYLuego(fn) {
-    if (!H.sucio) return fn();
+  /** Corre fn cuando la hoja abierta ya está guardada. Si no se puede guardar o la persona cambió de hoja, no la corre (y avisa a alFallar). */
+  function enviarYLuego(fn, alFallar) {
+    var h = H;
+    if (!h.sucio) return fn();
     clearTimeout(tGuardar);
-    var espera = function () { if (!H) return; if (H.sucio && H.estado !== 'guardado') { if (!H.guardando) guardar(); if (H.estado === 'sinred' || H.estado === 'conflicto' || H.estado === 'error') { toast('Primero tiene que guardarse la hoja.', 'error'); return; } setTimeout(espera, 300); } else fn(); };
+    var espera = function () {
+      if (H !== h) { if (alFallar) alFallar('cambiaste de hoja antes de que se guardara'); return; }
+      if (h.sucio && h.estado !== 'guardado') {
+        if (!h.guardando) guardar(h);
+        if (h.estado === 'sinred' || h.estado === 'conflicto' || h.estado === 'error') { toast('Primero tiene que guardarse la hoja.', 'error'); if (alFallar) alFallar('la hoja no se pudo guardar'); return; }
+        setTimeout(espera, 300);
+      } else fn();
+    };
     espera();
   }
   function historial(sub) {
@@ -1316,7 +1327,7 @@ window.PresuHoja = function (P) {
   function guardarComoEscenario(lo, btn) {
     var origen = H.id;
     P.ocupado(btn, true, 'Guardando…');
-    api('nuevoEscenario', { id: origen, nombre: 'Lo de ' + (miNombre().split(' ')[0] || 'este celular'), hoja: lo.hoja }).then(function (n) {
+    api('nuevoEscenario', { id: origen, nombre: 'Lo de ' + (miNombre().split(' ')[0] || 'este celular'), hoja: lo.hoja, antes: lo.antes }).then(function (n) {
       try { localStorage.removeItem(CLAVE(origen)); } catch (e) { }
       S.costeos = null; H = null; abrirConDatos(n);
       toast('Guardé tus cambios como un escenario: compará con lo que cambió el otro y elegí.', 'ok');
@@ -1325,16 +1336,20 @@ window.PresuHoja = function (P) {
 
   /** Claude pidió un escenario nuevo: se arma con la hoja abierta + sus cambios, y se abre. */
   function escenarioDeClaude(m, nombre) {
-    var nueva = limpio(H.hoja);
-    m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(nueva, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
+    var h = H;
+    var noPude = function (por) { m.texto += '\n\n(No armé el escenario “' + nombre + '”: ' + por + '. Pedímelo de nuevo.)'; m.costeoId = null; m.cambios.forEach(function (x) { x._deshecho = true; }); if (H === h) pintarChat(); };
     enviarYLuego(function () {
-      api('nuevoEscenario', { id: H.id, nombre: nombre, hoja: nueva }).then(function (n) {
+      var antes = limpio(h.hoja), nueva = limpio(h.hoja);
+      m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(nueva, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
+      api('nuevoEscenario', { id: h.id, nombre: nombre, hoja: nueva, antes: antes }).then(function (n) {
         m.costeoId = n.costeo.id;
         m.texto += '\n\n(Lo armé en el escenario “' + nombre + '”: la hoja de antes no cambió.)';
-        S.costeos = null; H = null; abrirConDatos(n);
+        S.costeos = null;
+        if (H !== h) { toast('Claude armó el escenario “' + nombre + '” en ' + (h.costeo.nombre || 'la hoja') + '.', 'ok'); return; }
+        H = null; abrirConDatos(n);
         resaltarCambios(m.cambios); pintarRubros(); pintarChat();
-      }).catch(function (e) { m.texto += '\n\n(No pude armar el escenario: ' + ((e && e.error) || 'falló') + ')'; pintarChat(); });
-    });
+      }).catch(function (e) { noPude((e && e.error) || 'falló'); });
+    }, noPude);
   }
 
   // ---------- comparar escenarios lado a lado ----------
