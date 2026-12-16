@@ -296,3 +296,10 @@ td.cmp-cambia { background: var(--ambar-suave); }
 .en-presu .i { width: 18px; height: 18px; color: var(--teal); }
 .en-presu .btn.texto { padding: 0 2px; min-height: 0; }
 .br-pres { width: 100%; margin-top: 10px; }
+
+.de-pliego { display: flex; gap: 8px; align-items: flex-start; background: var(--azul-suave); border-radius: var(--radio-s); padding: 8px 10px; margin: 6px 0 10px; font-size: .9rem; }
+.de-pliego > .i { width: 18px; height: 18px; flex: none; color: var(--azul); margin-top: 2px; }
+.de-pliego > div { flex: 1; min-width: 0; }
+.de-pliego small { display: block; color: var(--texto-2); margin-top: 2px; }
+.de-pliego .btn.texto { padding: 0 2px; min-height: 0; }
+.de-pliego .aviso { margin: 6px 0 0; }

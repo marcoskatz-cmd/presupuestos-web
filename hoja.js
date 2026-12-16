@@ -256,7 +256,7 @@ window.PresuHoja = function (P) {
       '<input class="nombre-hoja" id="nombreHoja" value="' + esc(H.nombre) + '" aria-label="' + (H.esEscenario ? 'Nombre del escenario' : 'Nombre de la hoja') + '" maxlength="' + (H.esEscenario ? 60 : 120) + '">' +
       (H.esEscenario ? '' : '<div class="sub-hoja"><select id="rubroHoja" class="chip-sel"><option value="">Sin rubro</option>' + S.ini.listas.RUBRO.map(function (r) { return '<option' + (r === H.rubro ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<span class="nota">' + (H.costeo.esPlantilla ? 'Plantilla · ' : '') + 'de ' + esc(H.costeo.autorNombre) + '</span></div>') +
-      '<div id="escenarios"></div><div id="enPresupuestos"></div>' +
+      '<div id="dePliego"></div><div id="escenarios"></div><div id="enPresupuestos"></div>' +
       '<div id="menuHoja"></div>' +
       '<div class="tarjeta datos-obra" id="datosObra"></div>' +
       '<div id="rubros"></div>' +
@@ -846,6 +846,7 @@ window.PresuHoja = function (P) {
         '<div class="ks"><span>Cambiar los k:</span>' + [0, 1, 2].map(function (i) { return '<input inputmode="decimal" data-k="' + i + '" value="' + esc(deCampo(ks[i])) + '" aria-label="k ' + (i + 1) + '">'; }).join('') + '</div>' +
         (t.porMes ? '<p class="nota">Al mes: ' + pesos(t.porMes) + ' de costo directo.</p>' : '') +
         (H.costeo.esPlantilla ? '' : '<button class="btn primario br-pres" data-hacerpres type="button">' + ICO.hoja + ' Hacer presupuesto con este costo</button>') + '</div>' : '');
+    pintarDePliego();
     $('#brToggle', barra).onclick = function () { H.desglose = !H.desglose; pintarBarra(); };
     if ($('[data-hacerpres]', barra)) $('[data-hacerpres]', barra).onclick = function () { hacerPresupuesto(this); };
     // Con el desglose abierto, la hoja queda atrás oscurecida; tocarla lo cierra.
@@ -1326,6 +1327,23 @@ window.PresuHoja = function (P) {
     }
     c.innerHTML = '<div class="esc-info">' + (partes.length ? '<b>Cambiado en este escenario:</b> ' + esc(partes.join(' · ')) : 'Todavía igual a la base: cambiá lo que quieras probar.') +
       '<span class="nota"> Lo que corrijan en la base llega acá, salvo lo que cambiaste.</span></div>';
+  }
+
+  // ---------- del pliego ----------
+  function unidadComun(u) { return String(u || '').toLowerCase().replace(/\s/g, '').replace('m2', 'm²').replace('m3', 'm³'); }
+  /** Si la hoja salió de un ítem del pliego: de dónde, y lo que cuesta toda la obra (cantidad del pliego × costo directo). */
+  function pintarDePliego() {
+    var c = $('#dePliego'); if (!c || !H) return;
+    var pl = H.costeo.pliego, it = pl && pl.item;
+    if (!it) { c.innerHTML = ''; return; }
+    var u = unidad(), mismo = unidadComun(it.unidad) === unidadComun(u), t = H.res.total.porUnidad;
+    c.innerHTML = '<div class="de-pliego">' + ICONO.pdf + '<div><span>Del pliego <button type="button" class="btn texto" data-irpliego>' + esc(pl.nombre || 'leído') + '</button> · ítem ' + esc(it.numero || it.i + 1) +
+      (it.cantidad > 0 ? ': <b>' + F(it.cantidad) + ' ' + esc(it.unidad) + '</b>' : ' (el pliego no dice la cantidad)') + '</span>' +
+      (it.cantidad > 0 && mismo && t > 0 ? '<small>Toda la obra: ' + F(it.cantidad) + ' ' + esc(u) + ' × ' + pesos(t) + ' = <b>' + pesos(it.cantidad * t) + '</b> de costo directo</small>' : '') +
+      (it.unidad && !mismo ? '<div class="aviso ambar">' + ICONO.alerta + '<div>El pliego lo pide en <b>' + esc(it.unidad) + '</b> y esta hoja calcula por <b>' + esc(u) + '</b>. Revisá la unidad en Datos de la obra o convertí la cantidad al presupuestar.</div></div>' : '') +
+      '</div></div>';
+    var b = $('[data-irpliego]', c);
+    if (b) b.onclick = function () { var id = pl.id; enviarYLuego(function () { ir('#/pliego/' + encodeURIComponent(id)); }); };
   }
 
   // ---------- del costeo al presupuesto ----------
