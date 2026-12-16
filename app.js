@@ -89,7 +89,7 @@
 
   // ======================= hoja de costeo (hoja.js) =======================
   var Hoja = window.PresuHoja({ api: api, esc: esc, toast: toast, fallo: fallo, ir: ir, titulo: titulo, $: $, $$: $$, ICONO: ICONO, S: S,
-    ocupado: ocupado, cargando: cargando, chipEstado: chipEstado, plata: plata, marcarTab: marcarTab });
+    ocupado: ocupado, cargando: cargando, chipEstado: chipEstado, plata: plata, marcarTab: marcarTab, hacerPresupuesto: hacerPresupuestoDesde });
 
   // ======================= arranque =======================
   function pantallaSinAcceso(msg) {
@@ -221,7 +221,7 @@
     var p = v.presupuesto;
     var filas = v.items.map(function (f) {
       if (f.fila === 'Sección') return '<tr class="seccion"><td>' + esc(f.n) + '</td><td colspan="6">' + esc(f.titulo) + '</td></tr>';
-      return '<tr><td>' + esc(f.n) + '</td><td>' + esc(f.titulo) + '</td><td>' + esc(f.unidad) + '</td>' +
+      return '<tr><td>' + esc(f.n) + '</td><td>' + esc(f.titulo) + (f.costeo ? '<small class="de-costeo">Del costeo “' + esc(f.costeo.nombre || f.costeo.id) + '”' + (f.costeo.escenario ? ' (' + esc(f.costeo.escenario) + ')' : '') + (f.kCosteo ? ' · k ' + fmt(f.kCosteo, 2) : '') + (f.costeo.borrado ? ' · borrado' : '') + '</small>' : '') + '</td><td>' + esc(f.unidad) + '</td>' +
         '<td class="num">' + (f.sinCargo ? '' : fmt(f.cantidad)) + '</td>' +
         '<td class="num">' + (f.sinCargo ? '' : plata(f.precioUnitario, p.moneda)) + '</td>' +
         '<td class="num">' + (f.sinCargo ? '<b>Sin cargo</b>' : plata(f.subtotal, p.moneda)) + '</td>' +
@@ -372,59 +372,92 @@
     $('[data-si]', c).onclick = function (e) { alConfirmar(e.currentTarget); };
   }
 
-  // ======================= editor (asistente en 4 pasos) =======================
-  var ED = null;        // { id, modificado, p: {...}, items: [...], alcance: {...}, paso, sucio }
-  var PASOS = ['Datos', 'Condiciones', 'Ítems', 'Revisión'];
+  // ======================= editor de presupuesto (una sola pantalla) =======================
+  // Secciones plegables (datos, condiciones, ítems, alcance); lo que falta se marca al lado del dato; abajo, total + Guardar + Emitir.
+  var ED = null;        // { id, modificado, p: {...}, items: [...], alcance: {...}, abiertas: {}, sucio, verFaltas, revision }
+  var SECCIONES = [['datos', 'Datos de la obra'], ['condiciones', 'Condiciones'], ['items', 'Ítems'], ['alcance', 'Alcance y condiciones']];
+  var CLAVE_ITEM_COSTEO = 'presupuestador_item_costeo';
 
   function alcanceVacio() {
     var a = {}; S.ini.listas.BLOQUES_ALCANCE.forEach(function (b, i) { a[b] = { activo: i === 0, texto: '' }; }); return a;
   }
   function editorNuevo() {
     return {
-      id: '', modificado: '', paso: 1, sucio: true, items: [], alcance: alcanceVacio(),
+      id: '', modificado: '', sucio: true, items: [], alcance: alcanceVacio(), abiertas: { datos: true, condiciones: true, items: true },
       p: { obra: '', comitenteId: '', comitente: '', ubicacion: '', expediente: '', rubro: '', tipo: 'Presupuesto', marco: 'Interno INGECO', iva: '', moneda: 'ARS',
         tc: S.ini.parametros.TC_ACTUAL || '', k: S.ini.parametros.K_DEFAULT || 1.4, descuentoPct: 0, validezDias: S.ini.parametros.VALIDEZ_DIAS || 15, observaciones: '' }
     };
   }
+  function itemDesdeVer(f) {
+    return { fila: f.fila, titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: f.cantidad, precioUnitario: f.precioUnitario, costoUnitario: f.costoUnitario, sinCargo: f.sinCargo,
+      costeoId: f.costeo && !f.costeo.borrado ? f.costeo.id : '', kCosteo: f.kCosteo || null, costeo: f.costeo || null };
+  }
   function editorDesde(v) {
     var p = v.presupuesto;
     return {
-      id: p.id, modificado: p.modificado, paso: 1, sucio: false, alcance: v.alcance || alcanceVacio(),
+      id: p.id, modificado: p.modificado, sucio: false, alcance: v.alcance || alcanceVacio(), abiertas: { datos: false, condiciones: false, items: true },
       p: { obra: p.obra, comitenteId: p.comitenteId, comitente: p.comitente, ubicacion: p.ubicacion, expediente: p.expediente, rubro: p.rubro, tipo: p.tipo, marco: p.marco,
         iva: p.iva, moneda: p.moneda, tc: p.tc || S.ini.parametros.TC_ACTUAL || '', k: p.k, descuentoPct: p.descuentoPct, validezDias: p.validezDias, observaciones: p.observaciones },
-      items: v.items.map(function (f) {
-        return { fila: f.fila, titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: f.cantidad, precioUnitario: f.precioUnitario, costoUnitario: f.costoUnitario, sinCargo: f.sinCargo };
-      })
+      items: v.items.map(itemDesdeVer)
     };
   }
   function guardarLocal() { if (ED) try { localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({ u: S.ini.usuario.mail, ed: ED, t: Date.now() })); } catch (e) { } }
   function leerLocal() { try { var x = JSON.parse(localStorage.getItem(CLAVE_BORRADOR) || 'null'); return x && x.u === S.ini.usuario.mail ? x : null; } catch (e) { return null; } }
   function borrarLocal() { try { localStorage.removeItem(CLAVE_BORRADOR); } catch (e) { } }
-  function tocar() { ED.sucio = true; guardarLocal(); }
+  function tocar() { ED.sucio = true; ED.revision = null; guardarLocal(); refrescarEditor(); }
+
+  /** El ítem que dejó "Hacer presupuesto" en la hoja de costeo: se suma al presupuesto abierto. */
+  function agregarItemPendiente() {
+    var x = null; try { x = JSON.parse(sessionStorage.getItem(CLAVE_ITEM_COSTEO) || 'null'); } catch (e) { x = null; }
+    sessionStorage.removeItem(CLAVE_ITEM_COSTEO);
+    if (!x || !ED) return;
+    ED.items.push(itemDeCosteo(x));
+    if (!ED.p.rubro && x.rubro && S.ini.listas.RUBRO.indexOf(x.rubro) >= 0) ED.p.rubro = x.rubro;
+    ED.sucio = true; ED.abiertas.items = true; ED.enfocar = ED.items.length - 1;
+    guardarLocal();
+    toast('Sumé el ítem del costeo. Revisá la cantidad y guardá.', 'ok');
+  }
+  /** Ítem listo para el editor a partir del costeo (el costo viene en pesos: se pasa a la moneda del presupuesto). */
+  function itemDeCosteo(x) {
+    var costo = enMoneda(x.costoArs);
+    return { fila: 'Ítem', titulo: x.titulo, itemTipoId: x.itemTipoId, unidad: x.unidad, cantidad: x.cantidad, sinCargo: false,
+      costoUnitario: costo == null ? null : redondear2(costo), precioUnitario: costo == null ? null : redondear2(costo * x.kCosteo),
+      costeoId: x.costeoId, kCosteo: x.kCosteo, costeo: { id: x.costeoId, nombre: x.nombre, escenario: x.escenario, borrado: false, costoActual: costo } };
+  }
+  function enMoneda(costoArs) {
+    if (costoArs == null) return null;
+    if (ED.p.moneda !== 'USD') return costoArs;
+    var tc = numInput(ED.p.tc); return tc > 0 ? costoArs / tc : null;
+  }
+  function redondear2(n) { return Math.round(n * 100) / 100; }
 
   function pantallaNuevo(modo) {
     titulo('Nuevo presupuesto');
     var previo = leerLocal();
+    var aMedias = previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length);
     if (modo === 'seguir' && previo && previo.ed) { ED = previo.ed; return dibujarEditor(); }   // recién armado desde un pliego
-    if (modo !== 'blanco' && !(previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length))) return pantallaComoEmpezar();
-    if (previo && previo.ed && previo.ed.sucio && (previo.ed.p.obra || previo.ed.items.length)) {
+    if (modo !== 'blanco' && modo !== 'costeo' && !aMedias) return pantallaComoEmpezar();
+    if (aMedias) {
       $('#vista').innerHTML = '<section class="pagina"><div class="tarjeta"><h3>Tenés uno a medio armar</h3><p><b>' + esc(previo.ed.p.obra || 'Sin nombre') + '</b>' +
         (previo.ed.id ? ' (' + esc(previo.ed.id) + ')' : '') + ' — ' + previo.ed.items.length + ' renglones, sin guardar en el sistema.</p>' +
+        (modo === 'costeo' ? '<p class="nota">El ítem del costeo va a donde elijas.</p>' : '') +
         '<div class="botones"><button class="btn primario" id="seguir">Seguir con ese</button><button class="btn" id="descartar">Empezar otro</button></div></div></section>';
-      $('#seguir').onclick = function () { ED = previo.ed; dibujarEditor(); };
-      $('#descartar').onclick = function () { borrarLocal(); ED = editorNuevo(); dibujarEditor(); };
+      $('#seguir').onclick = function () { ED = previo.ed; agregarItemPendiente(); dibujarEditor(); };
+      $('#descartar').onclick = function () { borrarLocal(); ED = editorNuevo(); agregarItemPendiente(); dibujarEditor(); };
       return;
     }
-    ED = editorNuevo(); dibujarEditor();
+    ED = editorNuevo(); agregarItemPendiente(); dibujarEditor();
   }
 
   /** Primera pantalla de "Nuevo": desde el pliego de la obra o en blanco (+ los pliegos ya leídos que todavía no se usaron). */
   function pantallaComoEmpezar() {
     $('#vista').innerHTML = '<section class="pagina"><h2>¿Cómo empezás?</h2>' +
       '<button class="opcion-grande" id="desdePliego">' + ICONO.pdf + '<span><b>Desde el pliego de la obra</b><small>Subís el PDF y Claude te arma los ítems, las cantidades y las condiciones. Los precios los ponés vos.</small></span></button>' +
+      '<button class="opcion-grande" id="desdeCosteo">' + ICONO.hoja + '<span><b>Desde una hoja de costeo</b><small>El precio sale del costo directo × k, y queda atado al costeo: si cambia, te avisa.</small></span></button>' +
       '<button class="opcion-grande" id="enBlanco">' + ICONO.hoja + '<span><b>En blanco</b><small>Cargás vos los ítems uno por uno.</small></span></button>' +
       '<div id="pliegosPrevios"></div></section>';
     $('#desdePliego').onclick = function () { ir('#/pliego'); };
+    $('#desdeCosteo').onclick = function () { ir('#/costeos'); toast('Abrí la hoja y tocá ⋯ → "Hacer presupuesto".'); };
     $('#enBlanco').onclick = function () { ir('#/nuevo/blanco'); };
     api('pliegos').then(function (l) {
       l = l.filter(function (x) { return !x.presupuestoId; }).slice(0, 8);
@@ -441,61 +474,106 @@
     var previo = leerLocal();
     cargando('Abriendo ' + id + '…');
     api('ver', { id: id }).then(function (v) {
-      if (!v.presupuesto.puedeEditar) { toast('Este presupuesto no se puede editar.', 'error'); return ir('#/ver/' + encodeURIComponent(id)); }
+      if (!v.presupuesto.puedeEditar) { sessionStorage.removeItem(CLAVE_ITEM_COSTEO); toast('Este presupuesto no se puede editar.', 'error'); return ir('#/ver/' + encodeURIComponent(id)); }
       ED = (previo && previo.ed && previo.ed.id === id && previo.ed.sucio && previo.ed.modificado === v.presupuesto.modificado) ? previo.ed : editorDesde(v);
-      var paso = sessionStorage.getItem('ir_a_paso'); sessionStorage.removeItem('ir_a_paso');
-      if (paso) ED.paso = Number(paso);
+      var revisar = sessionStorage.getItem('ir_a_paso'); sessionStorage.removeItem('ir_a_paso');
+      agregarItemPendiente();
       dibujarEditor();
+      if (!ED.sucio) correrRevision(!!revisar);
     }).catch(function (e) { fallo(e); ir('#/presupuestos'); });
   }
 
-  function dibujarEditor() {
-    titulo(ED.id ? ED.id : 'Nuevo presupuesto');
-    var pasos = '<div class="pasos">' + PASOS.map(function (n, i) {
-      var k = i + 1; return '<button data-paso="' + k + '" class="' + (k === ED.paso ? 'actual' : k < ED.paso ? 'hecho' : '') + '">' + k + '. ' + n + '</button>';
-    }).join('') + '</div>';
-    $('#vista').innerHTML = '<section class="pagina">' + pasos + '<div id="cuerpoPaso"></div>' +
-      '<div class="pie-asistente">' + (ED.paso > 1 ? '<button class="btn" id="atras">' + ICONO.atras + ' Atrás</button>' : '') +
-      (ED.paso < 4 ? '<button class="btn primario" id="siguiente">Siguiente</button>' : '') + '</div></section>';
-    $$('[data-paso]').forEach(function (b) {
-      b.addEventListener('click', function () { var k = Number(b.dataset.paso); if (k < ED.paso || validarHasta(k - 1)) { ED.paso = k; guardarLocal(); dibujarEditor(); } });
-    });
-    if ($('#atras')) $('#atras').onclick = function () { ED.paso--; guardarLocal(); dibujarEditor(); };
-    if ($('#siguiente')) $('#siguiente').onclick = function () { if (validarHasta(ED.paso)) { ED.paso++; guardarLocal(); dibujarEditor(); } };
-    [null, paso1, paso2, paso3, paso4][ED.paso]();
-    window.scrollTo(0, 0);
+  function resumenSeccion(s) {
+    var p = ED.p;
+    if (s === 'datos') return [p.obra || 'Sin obra', p.comitente, p.rubro].filter(Boolean).join(' · ');
+    if (s === 'condiciones') return [p.iva || 'IVA sin elegir', p.moneda === 'USD' ? 'Dólares' + (p.tc ? ' a ' + fmt(numInput(p.tc)) : '') : 'Pesos', 'k ' + fmt(numInput(p.k), 2), (p.validezDias || '?') + ' días'].join(' · ');
+    if (s === 'items') { var n = ED.items.filter(function (f) { return f.fila !== 'Sección'; }).length; return n ? n + (n === 1 ? ' ítem' : ' ítems') : 'Sin ítems'; }
+    var act = S.ini.listas.BLOQUES_ALCANCE.filter(function (b) { return ED.alcance[b] && ED.alcance[b].activo; }).length;
+    return act + (act === 1 ? ' bloque' : ' bloques');
   }
 
-  /** Valida los pasos 1..hasta; marca el primer problema y devuelve false. */
-  function validarHasta(hasta) {
-    var p = ED.p, problema = null;
-    if (hasta >= 1) {
-      if (!p.obra.trim()) problema = [1, 'obra', 'Escribí el nombre de la obra.'];
-      else if ((p.tipo === 'Presupuesto' || p.tipo === 'Nota de cotización') && !p.comitenteId) problema = [1, 'comitente', 'Elegí el comitente.'];
-      else if (!p.rubro) problema = [1, 'rubro', 'Elegí el rubro.'];
-    }
-    if (!problema && hasta >= 2) {
-      if (!p.iva) problema = [2, 'iva', 'Elegí si los precios van con IVA incluido o sin IVA.'];
-      else if (p.moneda === 'USD' && !(numInput(p.tc) > 0)) problema = [2, 'tc', 'Falta el dólar: el presupuesto está en USD.'];
-      else if (!(numInput(p.k) > 0)) problema = [2, 'k', 'El coeficiente k tiene que ser mayor que cero.'];
-      else if (!(numInput(p.validezDias) > 0)) problema = [2, 'validez', 'La validez tiene que ser de al menos un día.'];
-    }
-    if (!problema && hasta >= 3) {
-      var items = ED.items.filter(function (f) { return f.fila !== 'Sección'; });
-      if (!items.length) problema = [3, null, 'Agregá al menos un ítem.'];
-      else ED.items.some(function (f, i) {
-        if (f.fila === 'Sección' && !String(f.titulo).trim()) { problema = [3, 'r' + i, 'Hay una sección sin título.']; return true; }
-        if (f.fila !== 'Sección' && !f.itemTipoId) { problema = [3, 'r' + i, 'Elegí el tipo de ítem del renglón ' + (i + 1) + '.']; return true; }
-        if (f.fila !== 'Sección' && !String(f.titulo).trim()) { problema = [3, 'r' + i, 'Falta la descripción del renglón ' + (i + 1) + '.']; return true; }
-        return false;
-      });
-    }
-    if (!problema) return true;
-    if (ED.paso !== problema[0]) { ED.paso = problema[0]; dibujarEditor(); }
-    toast(problema[2], 'error');
-    var campo = problema[1] && $('[data-campo="' + problema[1] + '"]');
-    if (campo) { campo.classList.add('error'); campo.scrollIntoView({ behavior: 'smooth', block: 'center' }); var inp = $('input,select,textarea', campo); if (inp) inp.focus(); }
-    return false;
+  function dibujarEditor() {
+    ED.abiertas = ED.abiertas || { datos: true, condiciones: true, items: true };
+    delete ED.paso;   // borradores del asistente viejo de 4 pasos
+    titulo(ED.id ? ED.id : 'Nuevo presupuesto');
+    $('#vista').innerHTML = '<section class="pagina editor-pres">' + SECCIONES.map(function (s) {
+      return '<details class="sec-ed" data-sec="' + s[0] + '"' + (ED.abiertas[s[0]] ? ' open' : '') + '><summary><span class="sec-tit"><b>' + esc(s[1]) + '</b><small data-res="' + s[0] + '"></small></span>' +
+        '<span class="sec-falta" data-falta="' + s[0] + '" hidden></span>' + ICONO.abajo + '</summary><div class="sec-cuerpo" id="sec_' + s[0] + '"></div></details>';
+    }).join('') +
+      '<div id="revisionEd"></div>' +
+      '<div class="barra-ed"><div class="barra-ed-tot" id="totalesVivos"></div><button class="btn texto barra-faltan" id="faltan" hidden></button>' +
+      '<div class="botones"><button class="btn" id="guardarEd">Guardar</button><button class="btn teal" id="emitirEd">Emitir</button></div></div></section>';
+    $$('.sec-ed').forEach(function (d) { d.addEventListener('toggle', function () { ED.abiertas[d.dataset.sec] = d.open; }); });
+    secDatos($('#sec_datos')); secCondiciones($('#sec_condiciones')); secItems($('#sec_items')); secAlcance($('#sec_alcance'));
+    $('#guardarEd').onclick = function () { guardarEd(this); };
+    $('#emitirEd').onclick = function () { emitirEd(this); };
+    $('#faltan').onclick = function () { ED.verFaltas = true; marcarProblemas(); irAlPrimerProblema(); };
+    refrescarEditor();
+    pintarRevision();
+    if (ED.enfocar != null) { var i = ED.enfocar; ED.enfocar = null; setTimeout(function () { var r = $('.renglon[data-i="' + i + '"]'); if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); r.classList.add('resaltado'); } }, 200); }
+    else window.scrollTo(0, 0);
+  }
+
+  function refrescarEditor() {
+    SECCIONES.forEach(function (s) { var e = $('[data-res="' + s[0] + '"]'); if (e) e.textContent = resumenSeccion(s[0]); });
+    dibujarTotalesVivos();
+    marcarProblemas();
+    var g = $('#guardarEd'); if (g) { g.classList.toggle('primario', !!ED.sucio); g.textContent = ED.sucio || !ED.id ? 'Guardar' : 'Guardado'; }
+    pintarRevision();
+  }
+
+  /** Lo que falta. bloquea: no se puede guardar sin eso; si no, solo falta para emitir. */
+  function problemas() {
+    var p = ED.p, out = [];
+    var add = function (sec, campo, msg, bloquea) { out.push({ sec: sec, campo: campo, msg: msg, bloquea: bloquea }); };
+    if (!String(p.obra).trim()) add('datos', 'obra', 'Escribí el nombre de la obra.', true);
+    if ((p.tipo === 'Presupuesto' || p.tipo === 'Nota de cotización') && !p.comitenteId) add('datos', 'comitente', 'Elegí el comitente.', false);
+    if (!p.rubro) add('datos', 'rubro', 'Elegí el rubro.', true);
+    if (!p.iva) add('condiciones', 'iva', 'Elegí si los precios van con IVA incluido o sin IVA.', true);
+    if (p.moneda === 'USD' && !(numInput(p.tc) > 0)) add('condiciones', 'tc', 'Falta el dólar: el presupuesto está en USD.', true);
+    if (!(numInput(p.k) > 0)) add('condiciones', 'k', 'El k tiene que ser mayor que cero.', true);
+    if (!(numInput(p.validezDias) > 0)) add('condiciones', 'validez', 'La validez tiene que ser de al menos un día.', true);
+    var items = ED.items.filter(function (f) { return f.fila !== 'Sección'; });
+    if (!items.length) add('items', 'items', 'Agregá al menos un ítem.', false);
+    ED.items.forEach(function (f, i) {
+      var c = 'r' + i, n = 'Renglón ' + (i + 1) + ': ';
+      if (f.fila === 'Sección') { if (!String(f.titulo).trim()) add('items', c, n + 'la sección no tiene título.', true); return; }
+      var t = tipoItem(f.itemTipoId);
+      if (!f.itemTipoId) add('items', c, n + 'elegí el tipo de ítem.', true);
+      else if (!String(f.titulo).trim()) add('items', c, n + 'falta la descripción.', true);
+      else if (!(t && t.unidad) && !f.unidad) add('items', c, n + 'elegí la unidad.', true);
+      else if (f.costeoId && !(numInput(f.kCosteo) > 0)) add('items', c, n + 'el k tiene que ser mayor que cero.', true);
+      else if (!f.sinCargo && !(numInput(f.cantidad) > 0)) add('items', c, n + 'falta la cantidad (o marcalo sin cargo).', false);
+      else if (!f.sinCargo && !(numInput(f.precioUnitario) > 0)) add('items', c, n + 'falta el precio unitario.', false);
+    });
+    return out;
+  }
+
+  function marcarProblemas() {
+    var ps = problemas(), porSec = {};
+    $$('.falta-msg').forEach(function (e) { e.remove(); });
+    $$('[data-campo].error').forEach(function (e) { e.classList.remove('error'); });
+    ps.forEach(function (x) {
+      porSec[x.sec] = (porSec[x.sec] || 0) + 1;
+      if (!ED.verFaltas) return;
+      var c = $('[data-campo="' + x.campo + '"]'); if (!c) return;
+      c.classList.add('error');
+      if (!$('.falta-msg', c) || c.classList.contains('renglon')) c.insertAdjacentHTML('beforeend', '<div class="falta-msg">' + ICONO.alerta + ' ' + esc(x.msg) + '</div>');
+    });
+    SECCIONES.forEach(function (s) {
+      var e = $('[data-falta="' + s[0] + '"]'); if (!e) return;
+      e.hidden = !porSec[s[0]]; e.textContent = porSec[s[0]] ? 'Falta ' + porSec[s[0]] : '';
+    });
+    var f = $('#faltan');
+    if (f) { f.hidden = !ps.length; f.innerHTML = ICONO.alerta + ' ' + (ps.length === 1 ? 'Falta 1 dato' : 'Faltan ' + ps.length + ' datos') + (ps.length ? ': ' + esc(ps[0].msg) : ''); }
+    return ps;
+  }
+  function irAlPrimerProblema() {
+    var x = problemas()[0]; if (!x) return;
+    var d = $('.sec-ed[data-sec="' + x.sec + '"]'); if (d && !d.open) { d.open = true; ED.abiertas[x.sec] = true; }
+    var c = $('[data-campo="' + x.campo + '"]') || d;
+    if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); var inp = $('input,select,textarea', c); if (inp) setTimeout(function () { inp.focus({ preventScroll: true }); }, 300); }
+    toast(x.msg, 'error');
   }
 
   function campoTexto(clave, rotulo, opc, extra) {
@@ -509,27 +587,23 @@
   }
   function enlazarCampos(cont) {
     $$('[data-p]', cont).forEach(function (el) {
-      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () {
-        ED.p[el.dataset.p] = el.value; var c = el.closest('.campo'); if (c) c.classList.remove('error'); tocar();
-      });
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () { ED.p[el.dataset.p] = el.value; tocar(); });
     });
   }
 
-  // ---------- paso 1: datos generales ----------
-  function paso1() {
-    var L = S.ini.listas, c = $('#cuerpoPaso');
-    c.innerHTML = '<div class="tarjeta">' +
-      campoTexto('obra', 'Obra', false, 'placeholder="Ej.: Bacheo asfáltico calle San Martín" autocomplete="off"') +
+  // ---------- datos ----------
+  function secDatos(c) {
+    var L = S.ini.listas;
+    c.innerHTML = campoTexto('obra', 'Obra', false, 'placeholder="Ej.: Bacheo asfáltico calle San Martín" autocomplete="off"') +
       '<div class="campo" data-campo="comitente"><span>Comitente <span class="opc" id="comOpc"></span></span><div id="selCom"></div></div>' +
       campoTexto('ubicacion', 'Ubicación', true, 'placeholder="Ej.: Yerba Buena, Tucumán"') +
       campoTexto('expediente', 'Expediente', true) +
       campoLista('rubro', 'Rubro', L.RUBRO, 'Elegí…') +
-      '<div class="fila2">' + campoLista('tipo', 'Tipo', L.TIPO) + campoLista('marco', 'Marco de costeo', L.MARCO) + '</div>' +
-      '</div>';
+      '<div class="fila2">' + campoLista('tipo', 'Tipo', L.TIPO) + campoLista('marco', 'Marco de costeo', L.MARCO) + '</div>';
     enlazarCampos(c);
     var opc = function () { $('#comOpc').textContent = (ED.p.tipo === 'Presupuesto' || ED.p.tipo === 'Nota de cotización') ? '' : '(opcional)'; };
     opc();
-    $('[data-p="tipo"]').addEventListener('change', opc);
+    $('[data-p="tipo"]', c).addEventListener('change', opc);
     selectorComitente($('#selCom'));
   }
 
@@ -564,7 +638,7 @@
       if (b.dataset.id) { elegir({ id: b.dataset.id, nombre: b.textContent }); return; }
       if (b.hasAttribute('data-nuevo')) alta(inp.value.trim(), false);
     });
-    function elegir(x) { ED.p.comitenteId = x.id; ED.p.comitente = x.nombre; caja.closest('.campo').classList.remove('error'); tocar(); selectorComitente(caja); }
+    function elegir(x) { ED.p.comitenteId = x.id; ED.p.comitente = x.nombre; tocar(); selectorComitente(caja); }
     function alta(nombre, forzar) {
       lista.hidden = true;
       api('altaComitente', { nombre: nombre, forzar: forzar }).then(function (r) {
@@ -586,48 +660,50 @@
     }
   }
 
-  // ---------- paso 2: condiciones ----------
-  function paso2() {
-    var p = ED.p, c = $('#cuerpoPaso');
+  // ---------- condiciones ----------
+  function secCondiciones(c) {
+    var p = ED.p;
     var opciones = function (clave, lista, rot) {
       return '<div class="campo" data-campo="' + clave + '"><span>' + rot + '</span><div class="opciones">' +
         lista.map(function (o) { return '<button type="button" data-op="' + clave + '" data-v="' + esc(o[0]) + '" class="' + (p[clave] === o[0] ? 'sel' : '') + '">' + esc(o[1]) + '</button>'; }).join('') + '</div></div>';
     };
-    c.innerHTML = '<div class="tarjeta">' +
-      opciones('iva', [['IVA incluido', 'Con IVA incluido'], ['Sin IVA', 'Sin IVA']], 'Los precios van…') +
+    c.innerHTML = opciones('iva', [['IVA incluido', 'Con IVA incluido'], ['Sin IVA', 'Sin IVA']], 'Los precios van…') +
       opciones('moneda', [['ARS', 'Pesos'], ['USD', 'Dólares']], 'Moneda') +
       '<div id="filaTc"' + (p.moneda === 'USD' ? '' : ' hidden') + '><label class="campo" data-campo="tc"><span>Dólar ($ por US$)</span><input data-p="tc" inputmode="decimal" value="' + esc(p.tc) + '"></label></div>' +
       '<div class="fila2">' +
-      '<label class="campo" data-campo="k"><span>Coeficiente k</span><input data-p="k" inputmode="decimal" value="' + esc(p.k) + '"><div class="ayuda-campo">Lo ven solo vos y los administradores.</div></label>' +
+      '<label class="campo" data-campo="k"><span>Coeficiente k</span><input data-p="k" inputmode="decimal" value="' + esc(p.k) + '"><div class="ayuda-campo">Para los ítems sin costeo. Lo ven solo ingenieros y administradores.</div></label>' +
       '<label class="campo" data-campo="validez"><span>Validez (días)</span><input data-p="validezDias" inputmode="numeric" value="' + esc(p.validezDias) + '"></label>' +
       '</div>' +
       '<label class="campo"><span>Descuento <span class="opc">(%, opcional)</span></span><input data-p="descuentoPct" inputmode="decimal" value="' + esc(p.descuentoPct || '') + '" placeholder="0"></label>' +
-      '<label class="campo"><span>Observaciones <span class="opc">(opcional, uso interno)</span></span><textarea data-p="observaciones">' + esc(p.observaciones) + '</textarea></label>' +
-      '</div>';
+      '<label class="campo"><span>Observaciones <span class="opc">(opcional, uso interno)</span></span><textarea data-p="observaciones">' + esc(p.observaciones) + '</textarea></label>';
     enlazarCampos(c);
     $$('[data-op]', c).forEach(function (b) {
       b.addEventListener('click', function () {
-        p[b.dataset.op] = b.dataset.v; tocar();
+        var antes = p.moneda;
+        p[b.dataset.op] = b.dataset.v;
         $$('[data-op="' + b.dataset.op + '"]', c).forEach(function (x) { x.classList.toggle('sel', x === b); });
-        b.closest('.campo').classList.remove('error');
-        if (b.dataset.op === 'moneda') $('#filaTc').hidden = p.moneda !== 'USD';
+        if (b.dataset.op === 'moneda') {
+          $('#filaTc').hidden = p.moneda !== 'USD';
+          if (antes !== p.moneda && ED.items.some(function (f) { return f.costeoId; })) toast('Cambiaste la moneda: los ítems del costeo muestran el costo convertido; tocá "Actualizar precio" en cada uno.', 'error');
+          var tc = numInput(p.tc);
+          ED.items.forEach(function (f) { if (!f.costeoId || !f.costeo || f.costeo.costoActual == null || antes === p.moneda) return; f.costeo.costoActual = p.moneda === 'USD' ? (tc > 0 ? f.costeo.costoActual / tc : null) : f.costeo.costoActual * (tc || 0); });
+          tocar(); dibujarRenglones(); return;
+        }
+        tocar();
       });
     });
   }
 
-  // ---------- paso 3: ítems ----------
+  // ---------- ítems ----------
   var cacheUltimos = {};
-  function paso3() {
-    var c = $('#cuerpoPaso');
-    var html = '';
-    if (!ED.items.length) html += aviso('info', 'Agregá los renglones del presupuesto. Las <b>secciones</b> agrupan ítems (1, 2…) y numeran los ítems de adentro (1.1, 1.2…).');
-    html += '<div id="renglones"></div>' +
-      '<div class="botones"><button class="btn primario" id="addItem">+ Ítem</button><button class="btn" id="addSec">+ Sección</button></div>' +
-      '<div class="tarjeta" style="margin-top:12px"><div class="resumen-totales" id="totalesVivos"></div></div>';
-    c.innerHTML = html;
+  function secItems(c) {
+    c.innerHTML = (ED.items.length ? '' : aviso('info', 'Agregá los renglones. Las <b>secciones</b> agrupan ítems (1, 2…) y numeran los de adentro (1.1, 1.2…). <b>Desde un costeo</b> trae el precio de una hoja de costeo.')) +
+      '<div id="renglones" data-campo="items"></div>' +
+      '<div class="botones"><button class="btn primario" id="addCosteo">' + ICONO.hoja + ' Desde un costeo</button><button class="btn" id="addItem">+ Ítem</button><button class="btn" id="addSec">+ Sección</button></div>';
     dibujarRenglones();
     $('#addItem').onclick = function () { ED.items.push({ fila: 'Ítem', titulo: '', itemTipoId: '', unidad: '', cantidad: null, precioUnitario: null, costoUnitario: null, sinCargo: false }); tocar(); dibujarRenglones(ED.items.length - 1); };
     $('#addSec').onclick = function () { ED.items.push({ fila: 'Sección', titulo: '' }); tocar(); dibujarRenglones(ED.items.length - 1); };
+    $('#addCosteo').onclick = function () { elegirCosteoParaItem(this); };
   }
 
   function numeracion() {
@@ -644,12 +720,30 @@
     var caja = $('#totalesVivos'); if (!caja) return;
     var suma = ED.items.reduce(function (a, f) { return f.fila === 'Sección' ? a : a + subtotalDe(f); }, 0);
     var d = numInput(ED.p.descuentoPct) || 0, desc = suma * d / 100;
-    caja.innerHTML = (d ? '<span>Subtotal</span><span class="importe">' + plata(suma, ED.p.moneda) + '</span><span>Descuento ' + fmt(d) + ' %</span><span class="importe">− ' + plata(desc, ED.p.moneda) + '</span>' : '') +
-      '<span class="grande">' + (ED.p.iva === 'Sin IVA' ? 'Total sin IVA' : 'Total con IVA') + '</span><span class="grande importe">' + plata(suma - desc, ED.p.moneda) + '</span>';
+    caja.innerHTML = '<span>' + (ED.p.iva === 'Sin IVA' ? 'Total sin IVA' : ED.p.iva ? 'Total con IVA' : 'Total') + (d ? ' (con ' + fmt(d) + ' % de descuento)' : '') + '</span><b class="importe">' + plata(suma - desc, ED.p.moneda) + '</b>';
+  }
+
+  /** ¿El costeo vinculado cambió desde que se puso el precio? Devuelve el costo nuevo o null. */
+  function costeoCambiado(f) {
+    if (!f.costeoId || !f.costeo || f.costeo.borrado || f.costeo.costoActual == null) return null;
+    var antes = numInput(f.costoUnitario), umbral = ED.p.moneda === 'USD' ? 0.01 : 1;
+    return antes == null || Math.abs(f.costeo.costoActual - antes) >= umbral ? f.costeo.costoActual : null;
+  }
+
+  function bloqueVinculo(f) {
+    var cv = f.costeo || {}, nuevo = costeoCambiado(f), k = numInput(f.kCosteo);
+    return '<div class="vinculo">' +
+      '<div class="vinc-cab">' + ICONO.hoja + '<span>Del costeo <b>' + esc(cv.nombre || f.costeoId) + '</b>' + (cv.escenario ? ' · vale el escenario “' + esc(cv.escenario) + '”' : '') + '</span></div>' +
+      '<div class="fila2"><label class="campo"><span>k de este ítem</span><input data-f="kCosteo" inputmode="decimal" value="' + esc(f.kCosteo == null ? '' : f.kCosteo) + '"></label>' +
+      '<div class="campo"><span>Costo directo</span><span class="unidad-fija importe">' + (f.costoUnitario == null ? '—' : plata(numInput(f.costoUnitario), ED.p.moneda)) + '</span></div></div>' +
+      (nuevo != null ? '<div class="aviso ambar">' + ICONO.alerta + '<div><b>El costeo cambió.</b> Costo ' + plata(numInput(f.costoUnitario), ED.p.moneda) + ' → <b>' + plata(nuevo, ED.p.moneda) + '</b>' +
+        (k > 0 ? ' · precio con k ' + fmt(k, 2) + ': ' + plata(redondear2(nuevo * k), ED.p.moneda) : '') + '. <button class="btn chico" data-actualizar type="button">Actualizar precio</button></div></div>' : '') +
+      '<div class="botones"><button class="btn texto chico" data-abrircosteo type="button">Abrir el costeo</button><button class="btn texto chico" data-desvincular type="button">Soltar del costeo</button></div></div>';
   }
 
   function dibujarRenglones(enfocar) {
-    var cont = $('#renglones'), ns = numeracion(), tipos = S.ini.itemsTipo;
+    var cont = $('#renglones'); if (!cont) return;
+    var ns = numeracion(), tipos = S.ini.itemsTipo;
     cont.innerHTML = ED.items.map(function (f, i) {
       var acciones = '<div class="acciones">' + (i > 0 ? '<button data-mover="-1" aria-label="Subir">' + ICONO.arriba + '</button>' : '') +
         (i < ED.items.length - 1 ? '<button data-mover="1" aria-label="Bajar">' + ICONO.abajo + '</button>' : '') +
@@ -662,7 +756,8 @@
       var unidadFija = tipo && tipo.unidad;
       var unidadHtml = !tipo ? '<span class="unidad-fija" style="color:var(--texto-3)">—</span>' : unidadFija ? '<span class="unidad-fija">' + esc(tipo.unidad) + '</span>' :
         '<select data-f="unidad"><option value="">Elegí…</option>' + S.ini.listas.UNIDAD.map(function (u) { return '<option' + (f.unidad === u ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('') + '</select>';
-      return '<div class="renglon" data-i="' + i + '" data-campo="r' + i + '"><div class="cab-renglon"><span class="n">' + ns[i] + '</span><b>Ítem</b>' + acciones + '</div>' +
+      var borrado = !f.costeoId && f.costeo && f.costeo.borrado;
+      return '<div class="renglon' + (f.costeoId ? ' con-costeo' : '') + '" data-i="' + i + '" data-campo="r' + i + '"><div class="cab-renglon"><span class="n">' + ns[i] + '</span><b>Ítem</b>' + acciones + '</div>' +
         '<label class="campo"><span>Tipo de ítem</span><select data-f="itemTipoId"><option value="">Elegí…</option>' +
         tipos.map(function (t) { return '<option value="' + esc(t.id) + '"' + (f.itemTipoId === t.id ? ' selected' : '') + '>' + esc(t.nombre) + (t.unidad && !/\(por /.test(t.nombre) ? ' (' + esc(t.unidad) + ')' : '') + '</option>'; }).join('') + '</select></label>' +
         '<label class="campo"><span>Descripción</span><textarea data-f="titulo" rows="2" placeholder="Lo que va a leer el comitente">' + esc(f.titulo) + '</textarea></label>' +
@@ -671,39 +766,43 @@
         '<div class="fila2"><label class="campo"><span>Cantidad</span><input data-f="cantidad" inputmode="decimal" value="' + esc(f.cantidad == null ? '' : f.cantidad) + '"></label>' +
         '<div class="campo"><span>Unidad</span>' + unidadHtml + '</div></div>' +
         (tipo && tipo.unidad === 't' ? '<button class="btn texto" data-ayudante>Calcular toneladas desde m² y espesor</button><div class="ayudante" hidden></div>' : '') +
-        '<div class="ultimos"></div>' +
-        '<div class="fila2"><label class="campo"><span>Costo directo <span class="opc">(opcional)</span></span><input data-f="costoUnitario" inputmode="decimal" value="' + esc(f.costoUnitario == null ? '' : f.costoUnitario) + '"></label>' +
+        (f.costeoId ? bloqueVinculo(f) : '<div class="ultimos"></div>') +
+        (borrado ? '<div class="aviso ambar">' + ICONO.alerta + '<div>El costeo del que salió este precio se borró. El precio queda como está.</div></div>' : '') +
+        '<div class="fila2">' + (f.costeoId ? '' : '<label class="campo"><span>Costo directo <span class="opc">(opcional)</span></span><input data-f="costoUnitario" inputmode="decimal" value="' + esc(f.costoUnitario == null ? '' : f.costoUnitario) + '"></label>') +
         '<label class="campo"><span>Precio unitario</span><input data-f="precioUnitario" inputmode="decimal" value="' + esc(f.precioUnitario == null ? '' : f.precioUnitario) + '"></label></div>' +
-        '<button class="btn texto" data-ck' + (f.costoUnitario ? '' : ' hidden') + '>Precio = costo × k (' + fmt(numInput(ED.p.k), 2) + ')</button>' +
+        (f.costeoId ? '' : '<button class="btn texto" data-ck' + (f.costoUnitario ? '' : ' hidden') + '>Precio = costo × k (' + fmt(numInput(ED.p.k), 2) + ')</button>') +
         '</div><div class="subtotal-renglon">' + (f.sinCargo ? 'Sin cargo' : plata(subtotalDe(f), ED.p.moneda)) + '</div></div>';
     }).join('');
     $$('.renglon', cont).forEach(function (r) { enlazarRenglon(r); });
-    dibujarTotalesVivos();
+    refrescarEditor();
     if (enfocar != null) {
       var r = $('.renglon[data-i="' + enfocar + '"]', cont);
-      if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); var x = $('select,input', r); if (x) setTimeout(function () { x.focus(); }, 250); }
+      if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); var x = $('select,input', r); if (x) setTimeout(function () { x.focus({ preventScroll: true }); }, 250); }
     }
   }
 
   function enlazarRenglon(r) {
     var i = Number(r.dataset.i), f = ED.items[i];
+    var repintarSubtotal = function () { $('.subtotal-renglon', r).textContent = f.sinCargo ? 'Sin cargo' : plata(subtotalDe(f), ED.p.moneda); };
     $$('[data-f]', r).forEach(function (el) {
       var ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(ev, function () {
         var k = el.dataset.f;
-        r.classList.remove('error');
         if (k === 'sinCargo') { f.sinCargo = el.checked; tocar(); return dibujarRenglones(); }
         if (k === 'itemTipoId') {
-          f.itemTipoId = el.value; var t = tipoItem(el.value); f.unidad = t && t.unidad ? t.unidad : '';
+          f.itemTipoId = el.value; var t = tipoItem(el.value); f.unidad = t && t.unidad ? t.unidad : f.unidad;
           if (!String(f.titulo).trim() && t && t.id !== 'TI-99') f.titulo = t.descripcion || t.nombre;
           tocar(); return dibujarRenglones(i);
         }
-        if (k === 'cantidad' || k === 'precioUnitario' || k === 'costoUnitario') f[k] = el.value === '' ? null : el.value;
+        if (k === 'cantidad' || k === 'precioUnitario' || k === 'costoUnitario' || k === 'kCosteo') f[k] = el.value === '' ? null : el.value;
         else f[k] = el.value;
+        if (k === 'kCosteo') {
+          var kk = numInput(f.kCosteo), costo = numInput(f.costoUnitario);
+          if (kk > 0 && costo > 0) { f.precioUnitario = String(redondear2(costo * kk)); $('[data-f="precioUnitario"]', r).value = f.precioUnitario; }
+        }
         tocar();
         if (k === 'costoUnitario') $('[data-ck]', r).hidden = !el.value;
-        $('.subtotal-renglon', r).textContent = f.sinCargo ? 'Sin cargo' : plata(subtotalDe(f), ED.p.moneda);
-        dibujarTotalesVivos();
+        repintarSubtotal();
       });
     });
     var mover = $$('[data-mover]', r);
@@ -724,10 +823,20 @@
     if (ck) ck.onclick = function () {
       var costo = numInput(f.costoUnitario), k = numInput(ED.p.k);
       if (!(costo > 0 && k > 0)) return;
-      f.precioUnitario = String(Math.round(costo * k * 100) / 100); tocar();
-      $('[data-f="precioUnitario"]', r).value = f.precioUnitario;
-      $('.subtotal-renglon', r).textContent = plata(subtotalDe(f), ED.p.moneda); dibujarTotalesVivos();
+      f.precioUnitario = String(redondear2(costo * k)); tocar();
+      $('[data-f="precioUnitario"]', r).value = f.precioUnitario; repintarSubtotal();
     };
+    var act = $('[data-actualizar]', r);
+    if (act) act.onclick = function () {
+      var nuevo = costeoCambiado(f), k = numInput(f.kCosteo); if (nuevo == null) return;
+      f.costoUnitario = redondear2(nuevo);
+      if (k > 0) f.precioUnitario = redondear2(nuevo * k);
+      tocar(); dibujarRenglones(); toast('Precio actualizado con el costo de hoy.', 'ok');
+    };
+    var des = $('[data-desvincular]', r);
+    if (des) des.onclick = function () { f.costeoId = ''; f.kCosteo = null; f.costeo = null; tocar(); dibujarRenglones(i); toast('El ítem quedó suelto: el precio no cambia más con el costeo.'); };
+    var ab = $('[data-abrircosteo]', r);
+    if (ab) ab.onclick = function () { guardarLocal(); ir('#/costeo/' + encodeURIComponent(f.costeoId)); };
     var ay = $('[data-ayudante]', r);
     if (ay) ay.onclick = function () {
       var caja = $('.ayudante', r); caja.hidden = !caja.hidden; if (caja.hidden) return;
@@ -744,7 +853,7 @@
       $$('[data-a]', caja).forEach(function (x) { x.addEventListener('input', calc); });
       $('[data-usar]', caja).onclick = function () { var t = calc(); if (!t) return; f.cantidad = String(t); tocar(); dibujarRenglones(i); };
     };
-    if (f.fila !== 'Sección' && f.itemTipoId && !f.sinCargo) mostrarUltimos(r, f);
+    if (f.fila !== 'Sección' && f.itemTipoId && !f.sinCargo && !f.costeoId) mostrarUltimos(r, f);
   }
 
   function mostrarUltimos(r, f) {
@@ -757,7 +866,7 @@
       $('[data-usar-ult]', caja).onclick = function () {
         if (u.moneda !== ED.p.moneda || u.iva !== ED.p.iva) return toast('Ojo: ese precio era ' + (u.moneda !== ED.p.moneda ? 'en ' + u.moneda : '') + (u.iva !== ED.p.iva ? ' ' + u.iva.toLowerCase() : '') + '. Cargalo a mano convertido.', 'error');
         f.precioUnitario = String(u.precio); tocar(); $('[data-f="precioUnitario"]', r).value = f.precioUnitario;
-        $('.subtotal-renglon', r).textContent = plata(subtotalDe(f), ED.p.moneda); dibujarTotalesVivos();
+        $('.subtotal-renglon', r).textContent = plata(subtotalDe(f), ED.p.moneda);
       };
       var mas = $('[data-mas-ult]', caja);
       if (mas) mas.onclick = function () {
@@ -771,7 +880,23 @@
     api('ultimosPrecios', { tipoId: f.itemTipoId, excluirId: ED.id || '' }).then(function (l) { cacheUltimos[f.itemTipoId] = l; if (document.body.contains(caja)) pintar(l); }).catch(function () { });
   }
 
-  // ---------- paso 4: revisión ----------
+  // ---------- alcance ----------
+  function secAlcance(c) {
+    c.innerHTML = '<p class="nota" style="margin-top:0">Tildá los bloques que van en el presupuesto.</p>' + S.ini.listas.BLOQUES_ALCANCE.map(function (b) {
+      var x = ED.alcance[b] || { activo: false, texto: '' };
+      return '<div class="bloque-alcance"><label class="check"><input type="checkbox" data-alc="' + esc(b) + '"' + (x.activo ? ' checked' : '') + '> ' + esc(b) + '</label>' +
+        '<textarea data-alct="' + esc(b) + '" rows="3" style="width:100%"' + (x.activo ? '' : ' hidden') + ' placeholder="Escribí el texto que va en el presupuesto">' + esc(x.texto) + '</textarea></div>';
+    }).join('');
+    $$('[data-alc]', c).forEach(function (ch) {
+      ch.addEventListener('change', function () {
+        var b = ch.dataset.alc; ED.alcance[b] = ED.alcance[b] || { activo: false, texto: '' }; ED.alcance[b].activo = ch.checked;
+        $('[data-alct="' + b + '"]', c).hidden = !ch.checked; tocar();
+      });
+    });
+    $$('[data-alct]', c).forEach(function (t) { t.addEventListener('input', function () { ED.alcance[t.dataset.alct].texto = t.value; tocar(); }); });
+  }
+
+  // ---------- guardar, revisar y emitir ----------
   function payloadGuardar() {
     var p = ED.p;
     return {
@@ -781,7 +906,7 @@
       items: ED.items.map(function (f) {
         if (f.fila === 'Sección') return { fila: 'Sección', titulo: f.titulo };
         return { fila: 'Ítem', titulo: f.titulo, itemTipoId: f.itemTipoId, unidad: f.unidad, cantidad: numInput(f.cantidad), precioUnitario: numInput(f.precioUnitario),
-          costoUnitario: numInput(f.costoUnitario), sinCargo: !!f.sinCargo };
+          costoUnitario: numInput(f.costoUnitario), sinCargo: !!f.sinCargo, costeoId: f.costeoId || undefined, kCosteo: f.costeoId ? numInput(f.kCosteo) : undefined };
       }),
       alcance: ED.alcance,
       pliegoId: ED.pliegoId || undefined
@@ -790,75 +915,186 @@
 
   function guardarEnServidor() {
     return api('guardar', payloadGuardar()).then(function (v) {
-      var paso = ED.paso, alc = ED.alcance;
-      ED = editorDesde(v); ED.paso = paso; ED.alcance = alc;
+      var abiertas = ED.abiertas;
+      ED = editorDesde(v); ED.abiertas = abiertas;
       borrarLocal(); S.lista = null; cacheUltimos = {};
       if (location.hash.indexOf('#/editar/') !== 0) history.replaceState(null, '', '#/editar/' + encodeURIComponent(ED.id));
       titulo(ED.id);
       return v;
     }).catch(function (e) {
       if (e && e.conflicto) {
-        $('#cuerpoPaso').insertAdjacentHTML('afterbegin', aviso('error', esc(e.error) + ' <button class="btn chico" onclick="location.reload()">Recargar</button>'));
+        $('#revisionEd').innerHTML = aviso('error', esc(e.error) + ' <button class="btn chico" onclick="location.reload()">Recargar</button>');
+        $('#revisionEd').scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
       throw e;
     });
   }
 
-  function paso4() {
-    var c = $('#cuerpoPaso');
-    c.innerHTML = '<div class="cargando"><div class="spinner"></div><p>Guardando y revisando…</p></div>';
-    var hacer = ED.sucio || !ED.id ? guardarEnServidor() : api('ver', { id: ED.id });
-    hacer.then(function (v) {
-      return api('revisar', { id: v.presupuesto.id }).then(function (r) { dibujarPaso4(v, r); });
-    }).catch(function (e) { c.innerHTML = aviso('error', esc((e && e.error) || 'No se pudo guardar.')) + '<button class="btn primario" id="reint">Probar de nuevo</button>'; $('#reint').onclick = paso4; });
+  /** Antes de guardar: lo que bloquea el guardado se marca al lado del dato. */
+  function listoParaGuardar() {
+    var bloquea = problemas().filter(function (x) { return x.bloquea; });
+    if (!bloquea.length) return true;
+    ED.verFaltas = true; marcarProblemas();
+    var x = bloquea[0], d = $('.sec-ed[data-sec="' + x.sec + '"]'); if (d && !d.open) d.open = true;
+    var c = $('[data-campo="' + x.campo + '"]'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast(x.msg, 'error');
+    return false;
   }
 
-  function dibujarPaso4(v, r) {
-    var c = $('#cuerpoPaso');
+  function guardarEd(btn) {
+    if (!ED.sucio && ED.id) return correrRevision(true);
+    if (!listoParaGuardar()) return;
+    ocupado(btn, true, 'Guardando…');
+    guardarEnServidor().then(function () { toast('Guardado como borrador ' + ED.id + '.', 'ok'); dibujarEditor(); correrRevision(false); })
+      .catch(function (e) { ocupado(btn, false); if (!(e && e.conflicto)) fallo(e); });
+  }
+
+  function correrRevision(mostrar) {
+    if (!ED || !ED.id) return Promise.resolve(null);
+    var id = ED.id;
+    return api('revisar', { id: id }).then(function (r) {
+      if (!ED || ED.id !== id || ED.sucio) return r;
+      ED.revision = r; pintarRevision();
+      if (mostrar) $('#revisionEd').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return r;
+    }).catch(function () { return null; });
+  }
+
+  function pintarRevision() {
+    var c = $('#revisionEd'); if (!c) return;
+    var r = ED.revision;
+    if (!r || ED.sucio) { c.innerHTML = ''; return; }
     var avisos = r.errores.map(function (x) { return aviso('error', esc(x)); }).join('') + r.avisos.map(function (x) { return aviso('ambar', esc(x)); }).join('');
     if (!r.errores.length && !r.avisos.length) avisos = aviso('ok', 'Todo en orden. Se puede emitir.');
     avisos += (r.info || []).map(function (x) { return aviso('info', esc(x)); }).join('');
-    var alc = S.ini.listas.BLOQUES_ALCANCE.map(function (b) {
-      var x = ED.alcance[b] || { activo: false, texto: '' };
-      return '<div class="bloque-alcance"><label class="check"><input type="checkbox" data-alc="' + esc(b) + '"' + (x.activo ? ' checked' : '') + '> ' + esc(b) + '</label>' +
-        '<textarea data-alct="' + esc(b) + '" rows="3" style="width:100%"' + (x.activo ? '' : ' hidden') + ' placeholder="Escribí el texto que va en el presupuesto">' + esc(x.texto) + '</textarea></div>';
-    }).join('');
-    c.innerHTML = aviso('ok', 'Guardado como borrador <b>' + esc(v.presupuesto.id) + '</b>.') +
-      '<div class="tarjeta"><h3>' + esc(v.presupuesto.obra) + '</h3><p class="nota" style="margin-top:-4px">' + esc(v.presupuesto.comitente || 'Sin comitente') + '</p>' + tablaItems(v) + bloqueCostos(v) + '</div>' +
-      '<div class="tarjeta"><h3>Revisión</h3>' + avisos + '</div>' +
-      '<div class="tarjeta"><h3>Alcance y condiciones</h3><p class="nota" style="margin-top:-4px">Tildá los bloques que van en el presupuesto.</p>' + alc + '</div>' +
-      '<div class="tarjeta"><div class="botones"><button class="btn" id="guardarAlc"' + (ED.sucio ? '' : ' disabled') + '>Guardar cambios</button>' +
-      '<button class="btn teal" id="emitir"' + (r.puedeEmitir ? '' : ' disabled') + '>Emitir</button></div>' +
-      (r.puedeEmitir ? '' : '<p class="nota">Para emitir hay que resolver lo que está en naranja.</p>') + '<div id="confirmar"></div>' +
-      '<div class="botones"><button class="btn" id="vistaPdf4">Vista previa del PDF</button><button class="btn texto" id="verPres">Ver el presupuesto</button></div></div>';
-    $$('[data-alc]', c).forEach(function (ch) {
-      ch.addEventListener('change', function () {
-        var b = ch.dataset.alc; ED.alcance[b] = ED.alcance[b] || { activo: false, texto: '' }; ED.alcance[b].activo = ch.checked;
-        $('[data-alct="' + b + '"]', c).hidden = !ch.checked; tocar(); $('#guardarAlc').disabled = false;
-      });
-    });
-    $$('[data-alct]', c).forEach(function (t) {
-      t.addEventListener('input', function () { ED.alcance[t.dataset.alct].texto = t.value; tocar(); $('#guardarAlc').disabled = false; });
-    });
-    $('#guardarAlc').onclick = function () { var b = this; ocupado(b, true, 'Guardando…'); guardarEnServidor().then(function () { toast('Guardado.', 'ok'); paso4(); }).catch(function (e) { ocupado(b, false); fallo(e); }); };
+    c.innerHTML = '<div class="tarjeta"><h3>Revisión de ' + esc(ED.id) + '</h3>' + avisos +
+      '<div class="botones"><button class="btn" id="vistaPdfEd">Vista previa del PDF</button><button class="btn texto" id="verPres">Ver el presupuesto</button></div><div id="confirmar"></div></div>';
     $('#verPres').onclick = function () { ir('#/ver/' + encodeURIComponent(ED.id)); };
-    $('#vistaPdf4').onclick = function () {
-      var b = this;
-      if (ED.sucio) { ocupado(b, true, 'Guardando…'); return guardarEnServidor().then(function () { ocupado(b, false); abrirVistaPdf(ED.id, b); }).catch(function (e) { ocupado(b, false); fallo(e); }); }
-      abrirVistaPdf(ED.id, b);
-    };
-    $('#emitir').onclick = function () {
+    $('#vistaPdfEd').onclick = function () { abrirVistaPdf(ED.id, this); };
+  }
+
+  function emitirEd(btn) {
+    if (!listoParaGuardar()) return;
+    var faltan = problemas();
+    if (faltan.length) { ED.verFaltas = true; marcarProblemas(); irAlPrimerProblema(); return; }
+    ocupado(btn, true, 'Revisando…');
+    var antes = ED.sucio || !ED.id ? guardarEnServidor().then(function () { dibujarEditor(); }) : Promise.resolve();
+    antes.then(function () { return correrRevision(false); }).then(function (r) {
+      var b = $('#emitirEd'); if (b) ocupado(b, false);
+      if (!r) return;
+      if (!r.puedeEmitir) { $('#revisionEd').scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('Para emitir hay que resolver lo que está en naranja.', 'error'); return; }
+      $('#revisionEd').scrollIntoView({ behavior: 'smooth', block: 'center' });
       confirmarInline('¿Emitir <b>' + esc(ED.id) + '</b> por <b>' + plata(r.total, ED.p.moneda) + '</b> (' + esc(r.leyendaIva.replace(/^Total /, '')) + ')? Después ya no se edita: los cambios se hacen con una revisión.', 'Sí, emitir', function (bt) {
         ocupado(bt, true, 'Emitiendo…');
-        var antes = ED.sucio ? guardarEnServidor() : Promise.resolve();
-        antes.then(function () { return api('emitir', { id: ED.id, confirmado: true }); }).then(function (nv) {
+        api('emitir', { id: ED.id, confirmado: true }).then(function (nv) {
           borrarLocal(); S.lista = null; var id = ED.id; ED = null;
           if (nv.avisoPdf) toast(nv.avisoPdf, 'error');
           else toast('Emitido ' + id + (nv.presupuesto.pdfUrl ? ': el PDF quedó guardado en Drive.' : '.'), 'ok');
           ir('#/ver/' + encodeURIComponent(nv.presupuesto.id));
         }).catch(function (e) { ocupado(bt, false); fallo(e); });
       }, true);
+    }).catch(function (e) { var b = $('#emitirEd'); if (b) ocupado(b, false); if (!(e && e.conflicto)) fallo(e); });
+  }
+
+  // ---------- costeo → ítem ----------
+  /** "+ Desde un costeo" en el editor: elegir la hoja, después el k y la cantidad. */
+  function elegirCosteoParaItem(btn) {
+    ocupado(btn, true, 'Buscando…');
+    api('costeos', {}).then(function (lista) {
+      ocupado(btn, false);
+      if (!lista.length) return toast('Todavía no hay hojas de costeo. Armá una en Costeos.', 'error');
+      var capa = abrirCapaVinc('Elegí la hoja de costeo',
+        '<input class="busca-vinc" placeholder="Buscar por nombre o rubro…" autocomplete="off"><div class="lista-vinc"></div>');
+      var pintar = function (q) {
+        q = normalizar(q);
+        $('.lista-vinc', capa).innerHTML = lista.filter(function (c) { return !q || normalizar(c.nombre + ' ' + c.rubro).indexOf(q) >= 0; }).slice(0, 40).map(function (c) {
+          return '<button type="button" class="item-vinc" data-c="' + esc(c.id) + '"><b>' + esc(c.nombre) + '</b><small>' + esc(c.rubro || 'Sin rubro') + (c.elegido ? ' · vale: ' + esc(c.elegido) : '') + '</small>' +
+            '<span class="importe">' + plata(c.porUnidad) + '/' + esc(c.unidad) + '</span></button>';
+        }).join('') || '<p class="nota">No hay hojas con ese nombre.</p>';
+      };
+      pintar('');
+      $('.busca-vinc', capa).addEventListener('input', function () { pintar(this.value); });
+      $('.lista-vinc', capa).addEventListener('click', function (e) {
+        var b = e.target.closest('[data-c]'); if (!b) return;
+        ocupado(b, true, 'Abriendo…');
+        api('costeoParaPresupuesto', { id: b.dataset.c }).then(function (v) {
+          capa.remove();
+          panelVincular(v, {}, function (r) {
+            ED.items.push(itemDeCosteo(r.item));
+            if (!ED.p.rubro && r.item.rubro && S.ini.listas.RUBRO.indexOf(r.item.rubro) >= 0) ED.p.rubro = r.item.rubro;
+            tocar(); dibujarRenglones(ED.items.length - 1);
+            if (ED.p.moneda === 'USD' && !(numInput(ED.p.tc) > 0)) toast('Poné el dólar en Condiciones: sin eso no hay precio en US$.', 'error');
+          });
+        }).catch(function (e) { ocupado(b, false); fallo(e); });
+      });
+    }).catch(function (e) { ocupado(btn, false); fallo(e); });
+  }
+
+  function abrirCapaVinc(tit, cuerpo) {
+    var capa = document.createElement('div');
+    capa.className = 'capa-editor capa-vinc';
+    capa.innerHTML = '<div class="editor" role="dialog" aria-label="' + esc(tit) + '"><div class="editor-cab"><span>' + esc(tit) + '</span>' +
+      '<button class="barra-btn" data-cerrarv aria-label="Cerrar" style="margin-left:auto">✕</button></div><div class="editor-cuerpo">' + cuerpo + '</div></div>';
+    document.body.appendChild(capa);
+    capa.addEventListener('click', function (e) { if (e.target === capa || e.target.closest('[data-cerrarv]')) capa.remove(); });
+    return capa;
+  }
+
+  /**
+   * Panel para armar el ítem desde un costeo: k (con el precio que da cada uno), cantidad, tipo y descripción.
+   * opc.destinos: además pregunta a qué presupuesto va (nuevo o un borrador). opc.aviso: texto arriba.
+   * listo({ item, destino }) — item con el costo en pesos (costoArs): el editor lo pasa a la moneda del presupuesto.
+   */
+  function panelVincular(v, opc, listo) {
+    var u = v.unidad, kSel = (v.conK.find(function (x) { return Math.abs(x.k - (numInput(S.ini.parametros.K_DEFAULT) || 1.4)) < 1e-9; }) || v.conK[Math.floor((v.conK.length - 1) / 2)] || { k: numInput(S.ini.parametros.K_DEFAULT) || 1.4 }).k;
+    var tipos = S.ini.itemsTipo.filter(function (t) { return !t.unidad || t.unidad === u; });
+    var capa = abrirCapaVinc(opc.destinos ? 'Hacer presupuesto' : 'Agregar ítem del costeo',
+      (opc.aviso ? aviso('ambar', esc(opc.aviso)) : '') +
+      '<p class="vinc-nombre"><b>' + esc(v.nombre) + '</b>' + (v.escenario ? '<br><small>Vale el escenario “' + esc(v.escenario) + '”</small>' : '') + '<br><small>Costo directo ' + plata(v.costo) + '/' + esc(u) + '</small></p>' +
+      (v.presupuestos.length ? '<p class="nota">Ya está en: ' + v.presupuestos.map(function (x) { return esc(x.id) + ' (' + esc(x.estado.toLowerCase()) + ')'; }).join(', ') + '</p>' : '') +
+      '<div class="campo"><span>Precio = costo × k</span><div class="k-opciones">' + v.conK.map(function (x) {
+        return '<button type="button" data-kv="' + x.k + '" class="' + (x.k === kSel ? 'sel' : '') + '"><small>k ' + fmt(x.k, 2) + '</small><b>' + plata(x.porUnidad) + '</b></button>';
+      }).join('') + '<label class="k-otro"><small>Otro k</small><input data-kotro inputmode="decimal" placeholder="1,45"></label></div></div>' +
+      '<label class="campo"><span>Cantidad (' + esc(u) + ')</span><input data-cant inputmode="decimal" placeholder="La de la obra"></label>' +
+      (v.prodMes ? '<button type="button" class="btn chico" data-mes>Un mes de producción: ' + fmt(v.prodMes) + ' ' + esc(u) + '</button>' : '') +
+      '<label class="campo"><span>Tipo de ítem</span><select data-tipo>' + tipos.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === v.tipoSugerido ? ' selected' : '') + '>' + esc(t.nombre) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="campo"><span>Descripción para el comitente</span><textarea data-desc rows="2">' + esc(v.nombre) + '</textarea></label>' +
+      (opc.destinos ? '<div class="campo"><span>¿A qué presupuesto va?</span><div class="destinos"><label class="check"><input type="radio" name="dest" value="" checked> Uno nuevo</label><div data-borradores><span class="nota">Buscando borradores…</span></div></div></div>' : '') +
+      '<div class="vinc-total" data-vtot></div>' +
+      '<div class="botones"><button class="btn primario" data-armar type="button">' + (opc.destinos ? 'Armar el presupuesto' : 'Agregar el ítem') + '</button></div>');
+    var kActual = function () { var o = numInput($('[data-kotro]', capa).value); return o > 0 ? o : kSel; };
+    var total = function () {
+      var k = kActual(), cant = numInput($('[data-cant]', capa).value);
+      $('[data-vtot]', capa).innerHTML = 'Precio unitario: <b>' + plata(redondear2(v.costo * k)) + '/' + esc(u) + '</b>' + (cant > 0 ? ' · total ' + plata(redondear2(v.costo * k) * cant) : '') + ' <small>(en pesos, sin sumar IVA)</small>';
     };
+    $$('[data-kv]', capa).forEach(function (b) { b.onclick = function () { kSel = Number(b.dataset.kv); $('[data-kotro]', capa).value = ''; $$('[data-kv]', capa).forEach(function (x) { x.classList.toggle('sel', x === b); }); total(); }; });
+    $('[data-kotro]', capa).addEventListener('input', function () { $$('[data-kv]', capa).forEach(function (x) { x.classList.toggle('sel', !numInput($('[data-kotro]', capa).value) && Number(x.dataset.kv) === kSel); }); total(); });
+    $('[data-cant]', capa).addEventListener('input', total);
+    if ($('[data-mes]', capa)) $('[data-mes]', capa).onclick = function () { $('[data-cant]', capa).value = String(v.prodMes).replace('.', ','); total(); };
+    total();
+    if (opc.destinos) api('listar').then(function (l) {
+      var bs = l.filter(function (x) { return x.estado === 'Borrador'; }).slice(0, 12), caja = $('[data-borradores]', capa); if (!caja) return;
+      caja.innerHTML = bs.map(function (x) { return '<label class="check"><input type="radio" name="dest" value="' + esc(x.id) + '"> ' + esc(x.id) + ' · ' + esc(x.obra) + '</label>'; }).join('') ||
+        '<span class="nota">No hay presupuestos en borrador.</span>';
+    }).catch(function () { var caja = $('[data-borradores]', capa); if (caja) caja.innerHTML = ''; });
+    $('[data-armar]', capa).onclick = function () {
+      var k = kActual();
+      if (!(k > 0)) return toast('El k tiene que ser mayor que cero.', 'error');
+      var t = tipoItem($('[data-tipo]', capa).value);
+      var dest = $('input[name="dest"]:checked', capa);
+      var item = { titulo: $('[data-desc]', capa).value.trim() || v.nombre, itemTipoId: t ? t.id : 'TI-99', unidad: t && t.unidad ? t.unidad : u,
+        cantidad: numInput($('[data-cant]', capa).value), costoArs: v.costo, kCosteo: k, costeoId: v.costeoId, nombre: v.nombre, escenario: v.escenario, rubro: v.rubro };
+      capa.remove();
+      listo({ item: item, destino: dest ? dest.value : '' });
+    };
+  }
+
+  /** "Hacer presupuesto" desde la hoja de costeo (hoja.js): deja el ítem y abre el presupuesto. */
+  function hacerPresupuestoDesde(v, aviso_) {
+    panelVincular(v, { destinos: true, aviso: aviso_ }, function (r) {
+      sessionStorage.setItem(CLAVE_ITEM_COSTEO, JSON.stringify(r.item));
+      ir(r.destino ? '#/editar/' + encodeURIComponent(r.destino) : '#/nuevo/costeo');
+    });
   }
 
   // ======================= precios =======================
