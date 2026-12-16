@@ -166,6 +166,7 @@ function motorRenglon_(r, d, der) {
       }
       break;
     case 'superficie':
+      if (['t', 'm²'].indexOf(d.unidad || 't') < 0) throw new Error('"Por superficie" sirve en hojas por t o por m²: elegí otra forma de cálculo.');
       val = N(v.dotacion) * N(v.precio);
       cuenta = motorCorto_(N(v.dotacion)) + '/m² × ' + din(N(v.precio));
       if ((d.unidad || 't') === 't') {

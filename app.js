@@ -128,7 +128,7 @@
     if (h[0] !== 'nuevo' && h[0] !== 'editar') sessionStorage.removeItem(CLAVE_ITEM_COSTEO);
     if (h[0] === 'inicio' && puedeCargar()) { marcarTab('inicio'); return Hoja.inicio(); }
     if (h[0] === 'costeos' && puedeCargar()) { marcarTab('costeos'); return Hoja.costeos(h[1]); }
-    if (h[0] === 'comparar' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.comparar(decodeURIComponent(h[1])); }
+    if (h[0] === 'comparar' && h[1] && puedeCargar()) { marcarTab('costeos'); return Hoja.comparar(decodeURIComponent(h[1]), h[2] ? decodeURIComponent(h[2]) : ''); }
     if (h[0] === 'ver' && h[1]) { marcarTab('presupuestos'); return pantallaVer(decodeURIComponent(h[1])); }
     if (h[0] === 'editar' && h[1] && puedeCargar()) { marcarTab('presupuestos'); return abrirEditor(decodeURIComponent(h[1])); }
     if (h[0] === 'nuevo' && puedeCargar()) { marcarTab('presupuestos'); return pantallaNuevo(h[1]); }
@@ -513,6 +513,14 @@
       if (!v.presupuesto.puedeEditar) { sessionStorage.removeItem(CLAVE_ITEM_COSTEO); toast('Este presupuesto no se puede editar.', 'error'); return ir('#/ver/' + encodeURIComponent(id)); }
       if (location.hash !== '#/editar/' + encodeURIComponent(id)) return;   // ya se fue a otra pantalla
       ED = (previo && previo.ed && previo.ed.id === id && previo.ed.sucio && previo.ed.modificado === v.presupuesto.modificado) ? previo.ed : editorDesde(v);
+      if (previo && ED === previo.ed) {
+        // El borrador de este celular puede ser de antes de tocar la hoja de costeo: el costo de hoy sale del servidor.
+        ED.items.forEach(function (f) {
+          if (!f.costeoId) return;
+          var vi = v.items.find(function (x) { return x.costeo && x.costeo.id === f.costeoId; });
+          if (vi && vi.costeo) { f.costeo = vi.costeo; f.costeo.costoArs = vi.costeo.costoActualArs == null ? null : vi.costeo.costoActualArs; }
+        });
+      }
       var revisar = sessionStorage.getItem('ir_a_paso'); sessionStorage.removeItem('ir_a_paso');
       if (agregarItemPendiente(id)) {
         // Si en el celular hay otro presupuesto a medio armar, no se pisa: el ítem se guarda directo en este.
@@ -575,13 +583,17 @@
     if (p.moneda === 'USD' && !(numInput(p.tc) > 0)) add('condiciones', 'tc', 'Falta el dólar: el presupuesto está en USD.', true);
     if (!(numInput(p.k) > 0)) add('condiciones', 'k', 'El k tiene que ser mayor que cero.', true);
     if (!(numInput(p.validezDias) > 0)) add('condiciones', 'validez', 'La validez tiene que ser de al menos un día.', true);
+    var dsc = numInput(p.descuentoPct) || 0;
+    if (dsc < 0 || dsc >= 100) add('condiciones', 'descuento', 'El descuento va de 0 a menos de 100 %.', true);
     var items = ED.items.filter(function (f) { return f.fila !== 'Sección'; });
     if (!items.length) add('items', 'items', 'Agregá al menos un ítem.', false);
     ED.items.forEach(function (f, i) {
       var c = 'r' + i, n = 'Renglón ' + (i + 1) + ': ';
       if (f.fila === 'Sección') { if (!String(f.titulo).trim()) add('items', c, n + 'la sección no tiene título.', true); return; }
       var t = tipoItem(f.itemTipoId);
-      if (!f.itemTipoId) add('items', c, n + 'elegí el tipo de ítem.', true);
+      if (numInput(f.cantidad) < 0) add('items', c, n + 'la cantidad no puede ser negativa.', true);
+      else if (numInput(f.precioUnitario) < 0) add('items', c, n + 'el precio no puede ser negativo.', true);
+      else if (!f.itemTipoId) add('items', c, n + 'elegí el tipo de ítem.', true);
       else if (!String(f.titulo).trim()) add('items', c, n + 'falta la descripción.', true);
       else if (!(t && t.unidad) && !f.unidad) add('items', c, n + 'elegí la unidad.', true);
       else if (f.costeoId && !(numInput(f.kCosteo) > 0)) add('items', c, n + 'el k tiene que ser mayor que cero.', true);
@@ -721,7 +733,7 @@
       '<label class="campo" data-campo="k"><span>Coeficiente k</span><input data-p="k" inputmode="decimal" value="' + esc(p.k) + '"><div class="ayuda-campo">Para los ítems sin costeo. Lo ven solo ingenieros y administradores.</div></label>' +
       '<label class="campo" data-campo="validez"><span>Validez (días)</span><input data-p="validezDias" inputmode="numeric" value="' + esc(p.validezDias) + '"></label>' +
       '</div>' +
-      '<label class="campo"><span>Descuento <span class="opc">(%, opcional)</span></span><input data-p="descuentoPct" inputmode="decimal" value="' + esc(p.descuentoPct || '') + '" placeholder="0"></label>' +
+      '<label class="campo" data-campo="descuento"><span>Descuento <span class="opc">(%, opcional)</span></span><input data-p="descuentoPct" inputmode="decimal" value="' + esc(p.descuentoPct || '') + '" placeholder="0"></label>' +
       '<label class="campo"><span>Observaciones <span class="opc">(opcional, uso interno)</span></span><textarea data-p="observaciones">' + esc(p.observaciones) + '</textarea></label>';
     enlazarCampos(c);
     $$('[data-op]', c).forEach(function (b) {

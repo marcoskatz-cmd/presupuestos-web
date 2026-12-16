@@ -285,10 +285,10 @@ window.PresuHoja = function (P) {
   function estadoActual(h) { h = h || H; return JSON.stringify({ hoja: h.hoja, nombre: h.nombre, rubro: h.rubro }); }
   function foto() { fotoPendiente = estadoActual(); }                     // al entrar a un campo
   function tomarFoto() { if (fotoPendiente) { H.deshacer.push(fotoPendiente); H.rehacer = []; fotoPendiente = null; actualizarBotonesDeshacer(); } }
-  function guardarFoto() { H.deshacer.push(estadoActual()); H.rehacer = []; if (H.deshacer.length > 200) H.deshacer.shift(); actualizarBotonesDeshacer(); }
+  function guardarFoto() { H.serie = (H.serie || 0) + 1; H.deshacer.push(estadoActual()); H.rehacer = []; if (H.deshacer.length > 200) H.deshacer.shift(); actualizarBotonesDeshacer(); }
   function restaurar(json) { var o = JSON.parse(json); H.hoja = o.hoja; H.nombre = o.nombre; H.rubro = o.rubro; cerrarEditor(true); pintarHoja(); cambio(true); }
-  function deshacer() { if (!H.deshacer.length) return; H.rehacer.push(estadoActual()); restaurar(H.deshacer.pop()); toast('Deshecho.'); }
-  function rehacer() { if (!H.rehacer.length) return; H.deshacer.push(estadoActual()); restaurar(H.rehacer.pop()); toast('Rehecho.'); }
+  function deshacer() { if (!H.deshacer.length) return; H.serie = (H.serie || 0) + 1; H.rehacer.push(estadoActual()); restaurar(H.deshacer.pop()); toast('Deshecho.'); }
+  function rehacer() { if (!H.rehacer.length) return; H.serie = (H.serie || 0) + 1; H.deshacer.push(estadoActual()); restaurar(H.rehacer.pop()); toast('Rehecho.'); }
   function actualizarBotonesDeshacer() {
     if ($('#btnDeshacer')) $('#btnDeshacer').disabled = !H.deshacer.length;
     if ($('#btnRehacer')) $('#btnRehacer').disabled = !H.rehacer.length;
@@ -494,12 +494,12 @@ window.PresuHoja = function (P) {
   function avisarDeshacer(texto) {
     var s = document.getElementById('snack');
     if (!s) { s = document.createElement('div'); s.id = 'snack'; s.className = 'snack'; s.setAttribute('role', 'status'); document.body.appendChild(s); }
-    var marca = H.deshacer.length;
+    var marca = H.serie, hoja = H;
     s.innerHTML = '<span>' + esc(texto) + '</span><button type="button">' + ICO.deshacer + ' Deshacer</button>';
     s.hidden = false;
     $('button', s).onclick = function () {
       s.hidden = true;
-      if (!H || H.deshacer.length !== marca) { toast('Ya hiciste otro cambio después: usá la flecha ↶ de arriba.'); return; }
+      if (!H || H !== hoja || H.serie !== marca) { toast('Ya hiciste otro cambio después: usá la flecha ↶ de arriba.'); return; }
       deshacer();
     };
     clearTimeout(tSnack); tSnack = setTimeout(function () { s.hidden = true; }, 7000);
@@ -877,7 +877,7 @@ window.PresuHoja = function (P) {
   function pintarRubrosEnFondo() { clearTimeout(tFondo); tFondo = setTimeout(function () { if (H) pintarRubros(); }, 250); }
 
   // ---------- guardado automático ----------
-  var tGuardar, tReintento;
+  var tGuardar;
   function cambio(inmediato) {
     if (!H) return;
     H.sucio = true;
@@ -899,6 +899,7 @@ window.PresuHoja = function (P) {
     var enviado = estadoActual(h);
     h.guardando = true; h.estado = 'guardando'; pintarEstado();
     var pl = { id: h.id, modificado: h.modificado, hoja: limpio(h.hoja), rubro: h.rubro, dispositivo: dispositivo() };
+    if (h.costeo && h.costeo.escenarioDe && h.base) pl.baseAntes = h.base;
     if (String(h.nombre || '').trim()) pl.nombre = h.nombre.trim();
     api('guardarCosteo', pl).then(function (r) {
       h.guardando = false;
@@ -906,7 +907,16 @@ window.PresuHoja = function (P) {
       h.costeo = r.costeo;
       h.guardada = pl.hoja;
       if (r.familia) h.familia = r.familia;
-      if (r.base) h.base = r.base.hoja;
+      if (r.baseCambio) {
+        if (estadoActual(h) === enviado) {
+          // Nada tipeado mientras tanto: la hoja pasa a ser la junta (lo suyo + lo nuevo de la base).
+          h.hoja = r.hoja; h.guardada = limpio(r.hoja); h.base = r.base.hoja; enviado = estadoActual(h);
+          if (H === h) { cerrarEditor(true); pintarHoja(); toast('Alguien cambió la base mientras tanto: lo tuyo quedó y lo nuevo de la base ya está en este escenario.', 'ok'); }
+        } else {
+          // Hay algo tipeado: se sigue con la base de antes y el próximo guardado vuelve a juntar.
+          h.modificado = String(r.costeo.modificado).split('.')[0] + '.' + String(pl.modificado).split('.')[1];
+        }
+      } else if (r.base) h.base = r.base.hoja;
       if (estadoActual(h) === enviado) { h.sucio = false; h.estado = 'guardado'; try { localStorage.removeItem(CLAVE(h.id)); } catch (e) { } }
       else { h.estado = 'pendiente'; guardarLocal(h); if (H === h) programarGuardado(800); else guardar(h); }
       if (H === h) { pintarEstado(); pintarEscenarios(); }
@@ -914,7 +924,7 @@ window.PresuHoja = function (P) {
     }).catch(function (e) {
       h.guardando = false;
       if (e && e.conflicto) { h.estado = 'conflicto'; h.mensajeConflicto = e.error; }
-      else if (e && e.error && /conexión|señal/i.test(e.error)) { h.estado = 'sinred'; clearTimeout(tReintento); tReintento = setTimeout(function () { guardar(h); }, 20000); }
+      else if (e && e.error && /conexión|señal/i.test(e.error)) { h.estado = 'sinred'; clearTimeout(h.tReintento); h.tReintento = setTimeout(function () { guardar(h); }, 20000); }
       else { h.estado = 'error'; h.mensajeError = (e && e.error) || 'No se pudo guardar.'; }
       if (H === h) { pintarEstado(); pintarAvisoHoja(); }
     });
@@ -1004,7 +1014,7 @@ window.PresuHoja = function (P) {
     $('[data-historial]', c).onclick = function () { historial(sub); };
     if ($('[data-duplicar]', c)) $('[data-duplicar]', c).onclick = function () { var b = this; enviarYLuego(function () { crear({ desde: 'costeo', id: H.id }, b); }); };
     $('[data-plantilla]', c).onclick = function () {
-      sub.innerHTML = '<label class="campo" style="margin-top:10px"><span>Nombre de la plantilla</span><input data-nombre-pl value="' + esc(H.nombre) + '" maxlength="120"></label><button class="btn primario" data-ok-pl>Guardar plantilla</button>';
+      sub.innerHTML = '<label class="campo" style="margin-top:10px"><span>Nombre de la plantilla</span><input data-nombre-pl value="' + esc(H.costeo.escenarioDe ? H.costeo.nombre + ' — ' + H.nombre : H.nombre) + '" maxlength="120"></label><button class="btn primario" data-ok-pl>Guardar plantilla</button>';
       $('[data-ok-pl]', sub).onclick = function () {
         var b = this, nombre = $('[data-nombre-pl]', sub).value.trim();
         if (!nombre) { toast('Ponele un nombre.', 'error'); return; }
@@ -1112,7 +1122,9 @@ window.PresuHoja = function (P) {
       api('chatHistorial', { id: H.id }).then(function (r) {
         if (H !== hoja) return;
         H.chat.cargado = true; H.chat.restantes = r.restantes;
-        H.chat.mensajes = r.mensajes.map(function (m) { return { rol: m.rol, texto: m.texto, cambios: m.cambios || [], viejo: true, usuario: m.usuario }; }).concat(H.chat.mensajes);
+        var yaEstan = {}; r.mensajes.forEach(function (m) { yaEstan[m.n] = true; });
+        H.chat.mensajes = r.mensajes.map(function (m) { return { rol: m.rol, texto: m.texto, cambios: m.cambios || [], viejo: true, usuario: m.usuario, n: m.n, hojaId: m.hojaId }; })
+          .concat(H.chat.mensajes.filter(function (m) { return !(m.n && yaEstan[m.n]); }));
         pintarChat();
       }).catch(function () { H.chat.cargado = true; pintarChat(); });
     }
@@ -1138,12 +1150,14 @@ window.PresuHoja = function (P) {
         '<p class="nota">Las cuentas las hace siempre la hoja. Lo que Claude supone queda marcado <span class="badge-supuesto">supuesto</span> hasta que alguien lo confirme.</p>' +
         '<div class="chat-sug">' + SUGERENCIAS.map(function (s) { return '<button type="button" data-sug>' + esc(s) + '</button>'; }).join('') + '</div></div>';
     }
+    var nombres = {}; (H.familia || []).forEach(function (f) { nombres[f.id] = f.esBase ? 'la base' : '«' + f.nombre + '»'; });
+    var donde = function (m) { return m.hojaId && m.hojaId !== H.id ? '<small class="msg-donde">En ' + esc(nombres[m.hojaId] || 'otra hoja') + '</small>' : ''; };
     html += c.mensajes.map(function (m, i) {
-      if (m.rol === 'persona') return '<div class="msg msg-yo">' + esc(m.texto).replace(/\n/g, '<br>') + '</div>';
+      if (m.rol === 'persona') return '<div class="msg msg-yo">' + donde(m) + esc(m.texto).replace(/\n/g, '<br>') + '</div>';
       if (m.rol === 'error') return '<div class="msg msg-error">' + ICONO.alerta + '<div>' + esc(m.texto) + '<br><button class="btn texto" data-reintentar="' + i + '">Probar de nuevo</button></div></div>';
       var cs = (m.cambios || []).filter(function (x) { return !x.interno; });
       var vivos = !m.viejo && m.costeoId === H.id;
-      return '<div class="msg msg-claude"><div>' + textoClaude(m.texto) + '</div>' +
+      return '<div class="msg msg-claude">' + donde(m) + '<div>' + textoClaude(m.texto) + '</div>' +
         (cs.length ? '<div class="cambios">' + cs.map(function (x) {
           var j = m.cambios.indexOf(x);
           return '<div class="cambio' + (x._deshecho ? ' deshecho' : '') + '"><span>' + esc(x.texto) + (x._salteado ? ' <i>(no aplicado: lo cambiaste mientras tanto)</i>' : '') + '</span>' +
@@ -1163,7 +1177,11 @@ window.PresuHoja = function (P) {
       };
     });
     $$('[data-reintentar]', caja).forEach(function (b) {
-      b.onclick = function () { var m = c.mensajes[Number(b.dataset.reintentar)]; c.mensajes.splice(Number(b.dataset.reintentar), 1); $('[data-txt]', p).value = m.pedido || ''; mandarChat(); };
+      b.onclick = function () {
+        var i = Number(b.dataset.reintentar), m = c.mensajes[i], prev = c.mensajes[i - 1];
+        var desde = prev && prev.rol === 'persona' && prev.texto === m.pedido ? i - 1 : i;   // se saca también la burbuja del pedido
+        c.mensajes.splice(desde, i - desde + 1); $('[data-txt]', p).value = m.pedido || ''; mandarChat();
+      };
     });
     caja.scrollTop = caja.scrollHeight;
     $('[data-enviar]', p).disabled = !!c.enviando;
@@ -1173,16 +1191,24 @@ window.PresuHoja = function (P) {
     var p = document.getElementById('chatPanel'); if (!p || !H) return;
     var txt = $('[data-txt]', p), texto = txt.value.trim();
     if (!texto || H.chat.enviando) return;
-    var hoja = H, c = H.chat;
-    c.mensajes.push({ rol: 'persona', texto: texto });
+    var hoja = H, c = H.chat, yo = { rol: 'persona', texto: texto, hojaId: H.id };
+    c.mensajes.push(yo);
     c.enviando = true; txt.value = ''; txt.style.height = '';
     pintarChat();
     api('chatCosteo', { id: H.id, hoja: limpio(H.hoja), texto: texto }, true).then(function (r) {
       c.enviando = false; c.restantes = r.restantes;
-      var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [], costeoId: hoja.id };
+      var m = { rol: 'claude', texto: r.respuesta, cambios: r.cambios || [], costeoId: hoja.id, n: r.n, hojaId: hoja.id };
+      yo.n = r.n - 1;
       c.mensajes.push(m);
-      if (H !== hoja) return;
-      if (r.escenarioNuevo) { escenarioDeClaude(m, r.escenarioNuevo); pintarChat(); return; }
+      if (r.escenarioNuevo) { escenarioDeClaude(m, r.escenarioNuevo, hoja); if (H === hoja) pintarChat(); return; }
+      if (H !== hoja) {
+        if (!m.cambios.length) return;
+        m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(hoja.hoja, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
+        hoja.sucio = true; if (hoja.estado !== 'conflicto') hoja.estado = 'pendiente';
+        guardarLocal(hoja); guardar(hoja);
+        toast('Claude terminó en “' + (hoja.nombre || 'la hoja') + '”: sus cambios quedaron en esa hoja.', 'ok');
+        return;
+      }
       if (m.cambios.length) {
         guardarFoto();
         m.cambios.forEach(function (x) { if (!aplicarCambio(x, 'despues')) { x._deshecho = true; x._salteado = true; } });
@@ -1290,7 +1316,7 @@ window.PresuHoja = function (P) {
       '</div><div data-probar-form></div><div id="escInfo"></div>';
     pintarInfoEsc();
     $$('[data-esc]', c).forEach(function (b) { b.onclick = function () { if (b.dataset.esc !== H.id) irA(b.dataset.esc); }; });
-    if ($('[data-comparar]', c)) $('[data-comparar]', c).onclick = function () { var f = H.famId; enviarYLuego(function () { ir('#/comparar/' + encodeURIComponent(f)); }); };
+    if ($('[data-comparar]', c)) $('[data-comparar]', c).onclick = function () { var f = H.famId; var desde = H.id; enviarYLuego(function () { ir('#/comparar/' + encodeURIComponent(f) + '/' + encodeURIComponent(desde)); }); };
     $('[data-probar]', c).onclick = function () {
       var caja = $('[data-probar-form]', c);
       if (caja.innerHTML) { caja.innerHTML = ''; return; }
@@ -1380,10 +1406,15 @@ window.PresuHoja = function (P) {
   }
 
   /** Claude pidió un escenario nuevo: se arma con la hoja abierta + sus cambios, y se abre. */
-  function escenarioDeClaude(m, nombre) {
-    var h = H;
+  function escenarioDeClaude(m, nombre, hoja) {
+    var h = hoja || H;
     var noPude = function (por) { m.texto += '\n\n(No armé el escenario “' + nombre + '”: ' + por + '. Pedímelo de nuevo.)'; m.costeoId = null; m.cambios.forEach(function (x) { x._deshecho = true; }); if (H === h) pintarChat(); };
-    enviarYLuego(function () {
+    var correr = function (fn) {
+      if (H === h) return enviarYLuego(fn, noPude);
+      if (h.sucio) return noPude('saliste de la hoja antes de que se guardara');
+      fn();
+    };
+    correr(function () {
       var antes = limpio(h.hoja), nueva = limpio(h.hoja);
       m.cambios.forEach(function (x) { if (!window.aplicarCambioHoja(nueva, x, 'despues')) { x._deshecho = true; x._salteado = true; } });
       api('nuevoEscenario', { id: h.id, nombre: nombre, hoja: nueva, antes: antes }).then(function (n) {
@@ -1394,11 +1425,13 @@ window.PresuHoja = function (P) {
         H = null; abrirConDatos(n);
         resaltarCambios(m.cambios); pintarRubros(); pintarChat();
       }).catch(function (e) { noPude((e && e.error) || 'falló'); });
-    }, noPude);
+    });
   }
 
   // ---------- comparar escenarios lado a lado ----------
-  function pantallaComparar(id) {
+  var compararDesde = '';
+  function pantallaComparar(id, desde) {
+    compararDesde = desde || '';
     salir();
     titulo('Comparar escenarios');
     P.cargando('Calculando los escenarios…');
@@ -1461,7 +1494,7 @@ window.PresuHoja = function (P) {
       }).join('') + '</tr></thead><tbody>' + filas.join('') + '</tbody></table></div>' +
       (iguales > 0 ? '<p class="nota">' + (cambian.length ? 'Los otros ' : 'Los ') + iguales + (iguales === 1 ? ' renglón da' : ' renglones dan') + ' lo mismo en todos.</p>' : '') +
       '</section>';
-    $('[data-volver]').onclick = function () { ir('#/costeo/' + encodeURIComponent(id)); };
+    $('[data-volver]').onclick = function () { ir('#/costeo/' + encodeURIComponent(compararDesde || id)); };
     $$('[data-abrir]').forEach(function (b) { b.onclick = function () { ir('#/costeo/' + encodeURIComponent(b.dataset.abrir)); }; });
     $$('[data-elegir]').forEach(function (b) {
       b.onclick = function () {
